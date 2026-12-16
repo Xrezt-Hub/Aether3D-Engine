@@ -4,20 +4,20 @@
 
 # Aether3D Engine (Android, iOS & Web)
 
-A high-graphics, Blender-inspired 3D Game Engine & Creation Studio built with **Three.js (WebGL2 PBR + UnrealBloom)**, **Vite**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
+A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
 
 ## Features
 
-- **High-End PBR & Post-Processing**: Real-time `MeshPhysicalMaterial` (metalness, roughness, clearcoat, glass transmission, emissive glow), `ACESFilmicToneMapping`, `PCFSoftShadowMap`, `RoomEnvironment` reflections, `UnrealBloomPass`, 7 procedural PBR textures, and 5 dynamic sky/lighting presets.
-- **Blender-Style Mobile & Desktop Workspace**: Searchable Outliner, Transform Gizmos (`Q/W/E/S`, Local/World space, Grid Snap, Undo/Redo, Duplicate/Delete), Shading Modes (Rendered, Solid, Wireframe, Normals), Camera views, and `.json` / `.glb` export.
-- **Full Inspector & Animation**: Transform, PBR Material presets, Game Behaviors (Static, Dynamic Pushable, Jump Pad, Coin, Moving Platform, Hazard), Live per-object JS Script Editor, World & Quality Controls (`LOW / MED / HIGH / ULTRA`), and a Keyframe Animation Timeline.
-- **Playable 3D Game Mode**: Tap **▶ PLAY** to spawn an articulated 3D character with 3rd/1st-person camera toggle, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
+- **External 3D Model Importing (`.GLB`, `.GLTF`, `.OBJ`):** Import models via the **Explorer upload button**, **bottom `+` quick-add popover**, **Assets shelf**, **Main Menu**, or **drag-and-drop** onto the viewport. Includes companion `.MTL` / `.BIN` / texture loading, auto-centering & grounding, embedded GLB/GLTF animation clip playback, PBR material overrides with one-click reset, and full Undo/Redo/Duplicate support.
+- **High-End PBR & Studio Lighting**: Real-time `MeshPhysicalMaterial` (metalness, roughness, clearcoat, glass transmission, emissive glow), `ACESFilmicToneMapping`, `2048×2048` `PCFSoftShadowMap`, `RoomEnvironment` reflections, toggleable `UnrealBloomPass`, 7 procedural PBR textures, and 4 studio lighting presets.
+- **Landscape Pro-Studio Workspace**: Explorer & Files dock, interactive 3D ViewCube, Transform Gizmos (`Q/W/E/S`, Local/World space, Grid Snap, Undo/Redo, Duplicate/Delete), Shading Modes (`Rendered`, `Solid`, `Wireframe`, `Normals`), Output console, Asset shelf, Keyframe Timeline, and `.json` / `.glb` export.
+- **Playable 3D Game Mode**: Tap **▶** to spawn an articulated 3D character with 3rd/1st-person camera toggle, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
 
 ## App Icon & Splash Screen Pipeline
 
 `npm run build` runs `scripts/generate-icons.mjs` to rasterize `public/icon.svg` and `public/logo.svg` into high-resolution Android adaptive icons, iOS App Icons, splash screens, and PWA icons automatically.
 
-> **Optional Custom PNG Override:** If you want to use a raster PNG image (such as a rendered logo PNG) instead of the built-in vector SVG, upload it to `assets/custom-icon.png` — the build script automatically detects it and generates all Android, iOS, and Web icons from it.
+> **Optional Custom PNG Override:** Upload any PNG to `assets/custom-icon.png` and the build script automatically generates all Android, iOS, and Web icons from it instead of the vector SVG.
 
 ## Automated Android APK & iOS IPA Builds (GitHub Actions)
 

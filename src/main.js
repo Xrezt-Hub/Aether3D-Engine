@@ -21,6 +21,13 @@ import {
 } from './engine/scenePresets.js';
 import { ViewCubeController } from './engine/viewCube.js';
 import { PlayModeController } from './engine/playMode.js';
+import {
+  importModelFiles,
+  instantiateImportedAsset,
+  getImportedAssetsList,
+  restoreImportedMaterials,
+  updateImportedMaterialProps
+} from './engine/modelImporter.js';
 
 initNativeShell();
 
@@ -82,7 +89,7 @@ const gridHelper = new THREE.GridHelper(60, 60, 0x3b4252, 0x2a303c);
 gridHelper.position.y = 0.006;
 gridHelper.material.transparent = true;
 gridHelper.material.opacity = 0.22;
-gridHelper.visible = false; // Clean studio ground by default (toggleable with grid button)
+gridHelper.visible = false;
 scene.add(gridHelper);
 
 // Controls & ViewCube
@@ -108,7 +115,8 @@ scene.add(selectionBox);
 
 // ==================== ENGINE STATE ====================
 const sceneObjects = [];
-let selectedNode = null; // THREE.Object3D | 'environment' | 'sunlight' | null
+const animationMixers = new Map(); // obj.uuid -> { mixer, action, playing, clipIdx }
+let selectedNode = null;
 let selectedSet = new Set();
 let worldPresetKey = 'studioDaylight';
 let bloomEnabled = false;
@@ -119,7 +127,7 @@ let camViewIdx = 0;
 let activeTool = 'translate';
 let snapEnabled = false;
 let envExpanded = true;
-let activeDrawer = null; // 'output' | 'assets' | 'timeline' | null
+let activeDrawer = null;
 let qualityIndex = 2;
 
 const QUALITY_LEVELS = [
@@ -158,7 +166,7 @@ function showToast(msg) {
   el.className = 'toast';
   el.textContent = msg;
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 2200);
+  setTimeout(() => el.remove(), 2400);
 }
 
 // ==================== PLAY MODE ====================
@@ -268,7 +276,7 @@ function applyQualityLevel(idx) {
   logOutput(`Graphics quality set to ${q.label}.`);
 }
 
-// ==================== OBJECT FACTORY ====================
+// ==================== OBJECT FACTORY & MODEL IMPORTING ====================
 function createGeometry(kind) {
   switch (kind) {
     case 'sphere': return new THREE.SphereGeometry(0.85, 36, 24);
@@ -294,6 +302,10 @@ function setGroupMaterial(obj, mat) {
 }
 
 function applyMaterialProps(obj, opts = {}) {
+  if (obj.userData.isImported) {
+    updateImportedMaterialProps(obj, opts);
+    return;
+  }
   const mat = obj.userData.originalMaterial;
   if (!mat || !mat.isMeshPhysicalMaterial) return;
 
@@ -328,6 +340,23 @@ function applyMaterialProps(obj, opts = {}) {
 }
 
 function applyShadingToObj(obj) {
+  if (obj.userData.isImported) {
+    obj.traverse((c) => {
+      if (!c.isMesh) return;
+      if (shadingMode === 'rendered') {
+        if (c.userData._activeMat) c.material = c.userData._activeMat;
+        else if (c.userData._origMat) c.material = c.userData._origMat;
+      } else {
+        if (!c.userData._activeMat || (c.material !== solidMat && c.material !== wireMat && c.material !== normalMat)) {
+          c.userData._activeMat = c.material;
+        }
+        if (shadingMode === 'solid') c.material = solidMat;
+        else if (shadingMode === 'wireframe') c.material = wireMat;
+        else if (shadingMode === 'normals') c.material = normalMat;
+      }
+    });
+    return;
+  }
   if (!obj.userData.originalMaterial) return;
   if (shadingMode === 'rendered') setGroupMaterial(obj, obj.userData.originalMaterial);
   else if (shadingMode === 'solid') setGroupMaterial(obj, solidMat);
@@ -335,11 +364,69 @@ function applyShadingToObj(obj) {
   else if (shadingMode === 'normals') setGroupMaterial(obj, normalMat);
 }
 
+function setupModelAnimations(obj, clips) {
+  if (!clips || !clips.length) return;
+  const mixer = new THREE.AnimationMixer(obj);
+  const action = mixer.clipAction(clips[0]);
+  action.play();
+  animationMixers.set(obj.uuid, { mixer, action, playing: true, clipIdx: 0, clips });
+}
+
 function addObject(kind, overrides = {}, recordUndo = true) {
   let obj;
   let role = overrides.role || 'static';
 
-  if (kind === 'pointLight') {
+  if (kind === 'imported') {
+    const inst = instantiateImportedAsset(overrides.importId, overrides.name);
+    if (inst) {
+      obj = inst.object;
+      obj.userData = {
+        kind: 'imported',
+        isImported: true,
+        importId: inst.entry.importId,
+        sourceFile: inst.entry.sourceFile,
+        format: inst.entry.format,
+        meshCount: inst.entry.meshCount,
+        triCount: inst.entry.triCount,
+        clips: inst.entry.animations || [],
+        role,
+        jumpForce: overrides.jumpForce ?? 17.5,
+        moveAxis: overrides.moveAxis || 'x',
+        moveDistance: overrides.moveDistance ?? 4,
+        moveSpeed: overrides.moveSpeed ?? 1.4,
+        spinSpeed: overrides.spinSpeed ?? 0,
+        keyframes: overrides.keyframes || [],
+        script: overrides.script || ''
+      };
+      if (inst.entry.animations?.length) {
+        setupModelAnimations(obj, inst.entry.animations);
+      }
+    } else {
+      // Fallback placeholder if reopening a saved JSON from another session
+      const phMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', wireframe: true });
+      obj = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), phMat);
+      obj.name = overrides.name || `Missing_${overrides.sourceFile || 'Model'}`;
+      obj.userData = {
+        kind: 'imported',
+        isImported: true,
+        importId: overrides.importId,
+        sourceFile: overrides.sourceFile || 'unknown',
+        format: overrides.format || '3D',
+        missingSource: true,
+        role,
+        keyframes: overrides.keyframes || [],
+        script: overrides.script || ''
+      };
+      logOutput(`Re-import "${overrides.sourceFile}" to restore external mesh data.`);
+    }
+
+    if (overrides.scale) obj.scale.set(...overrides.scale);
+    if (overrides.pos) obj.position.set(...overrides.pos);
+    else obj.position.set(0, 0, 0);
+    if (overrides.rot) obj.rotation.set(...overrides.rot);
+
+    applyShadingToObj(obj);
+  } else if (kind === 'pointLight') {
     const light = new THREE.PointLight(overrides.color || '#fff6ea', overrides.intensity ?? 16, 24, 1.6);
     const bulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.18, 14, 14),
@@ -439,12 +526,47 @@ function addObject(kind, overrides = {}, recordUndo = true) {
   return obj;
 }
 
+async function handleModelImport(fileList) {
+  try {
+    showToast('Importing 3D model...');
+    const entries = await importModelFiles(fileList);
+    let lastAdded = null;
+    for (const entry of entries) {
+      const obj = addObject('imported', {
+        importId: entry.importId,
+        sourceFile: entry.sourceFile,
+        format: entry.format,
+        name: entry.baseName,
+        pos: [0, 0, 0]
+      }, true);
+      lastAdded = obj;
+      const animNote = entry.animations.length ? `, ${entry.animations.length} anim(s)` : '';
+      logOutput(`Imported ${entry.sourceFile} (${entry.format}, ${entry.meshCount} mesh, ${entry.triCount.toLocaleString()} tris${animNote}).`);
+    }
+    if (lastAdded) {
+      selectNode(lastAdded);
+      focusOnObject(lastAdded);
+      populateAssetsShelf();
+      refreshFilesList();
+      hapticImpact('medium');
+      showToast(`Imported ${lastAdded.name}`);
+    }
+  } catch (err) {
+    logOutput(`Import failed: ${err.message}`);
+    showToast(`Import failed: ${err.message}`);
+  }
+}
+
+function triggerModelFilePicker() {
+  closePopovers();
+  document.getElementById('model-import-input').click();
+}
+
 // ==================== DEFAULT ARCHITECTURAL SHOWCASE SCENE ====================
 function buildBackyardShowcase() {
   clearScene();
   applyWorldPreset('studioDaylight');
 
-  // Matte Architectural Ground Floor
   addObject('plane', {
     name: 'Ground',
     pos: [0, -0.15, 0],
@@ -453,7 +575,6 @@ function buildBackyardShowcase() {
     material: { color: '#adb3bc', metalness: 0.0, roughness: 0.94 }
   }, false);
 
-  // Detailed Backyard Pergola Deck (matching reference silhouette & lighting!)
   addObject('deck', {
     name: 'american_backyard_deck',
     pos: [-1.2, 0, -2.0],
@@ -461,14 +582,12 @@ function buildBackyardShowcase() {
     material: { color: '#9ea5af', metalness: 0.05, roughness: 0.78 }
   }, false);
 
-  // Stone Fire Pit with Firewood
   addObject('firepit', {
     name: 'stone_fire_pit',
     pos: [2.2, 0, 3.8],
     material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 }
   }, false);
 
-  // Two Adirondack Chairs facing the Fire Pit
   addObject('chair', {
     name: 'adirondack_chair_1',
     pos: [4.2, 0, 2.2],
@@ -509,6 +628,20 @@ function buildEmptyFloor() {
 }
 
 // ==================== SELECTION, UNDO/REDO, SERIALIZATION ====================
+function focusOnObject(obj) {
+  if (obj && typeof obj !== 'string') {
+    const box = new THREE.Box3().setFromObject(obj);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3()).length() || 3;
+    orbit.target.copy(center);
+    camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
+  } else {
+    orbit.target.set(0.6, 1.1, 0.8);
+    camera.position.set(11.8, 9.4, 13.6);
+  }
+  orbit.update();
+}
+
 function selectNode(node) {
   const multi = document.getElementById('chk-multi').checked;
   if (!node) {
@@ -550,6 +683,7 @@ function deleteSelected() {
   if (!targets.length) return showToast('Select a node first');
   selectNode(null);
   for (const obj of targets) {
+    animationMixers.delete(obj.uuid);
     const idx = sceneObjects.indexOf(obj);
     if (idx >= 0) sceneObjects.splice(idx, 1);
     scene.remove(obj);
@@ -589,7 +723,11 @@ function serializeObject(obj) {
     keyframes: JSON.parse(JSON.stringify(obj.userData.keyframes || [])),
     script: obj.userData.script || ''
   };
-  if (obj.isPointLight) {
+  if (obj.userData.isImported) {
+    base.importId = obj.userData.importId;
+    base.sourceFile = obj.userData.sourceFile;
+    base.format = obj.userData.format;
+  } else if (obj.isPointLight) {
     base.color = `#${obj.color.getHexString()}`;
     base.intensity = obj.intensity;
   } else if (obj.userData.originalMaterial) {
@@ -615,6 +753,7 @@ function serializeScene() {
 
 function clearScene() {
   selectNode(null);
+  animationMixers.clear();
   while (sceneObjects.length) {
     scene.remove(sceneObjects.pop());
   }
@@ -656,13 +795,13 @@ function redo() {
 const SVG_GLOBE = `<svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>`;
 const SVG_SUN = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#f59e0b"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
 const SVG_CUBE = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#60a5fa"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>`;
+const SVG_MODEL = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#fbbf24"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/><line x1="12" y1="22" x2="12" y2="15.5"/><polyline points="22 8.5 12 15.5 2 8.5"/></svg>`;
 
 function refreshExplorer() {
   const tree = document.getElementById('explorer-tree');
   const q = (document.getElementById('explorer-search').value || '').toLowerCase();
   tree.innerHTML = '';
 
-  // Environment Root
   if (!q || 'environment'.includes(q) || 'sunlight'.includes(q)) {
     const envRow = document.createElement('div');
     envRow.className = `tree-row${selectedNode === 'environment' ? ' selected' : ''}`;
@@ -688,15 +827,15 @@ function refreshExplorer() {
     }
   }
 
-  // Scene 3D Nodes
   for (const obj of sceneObjects) {
     if (q && !obj.name.toLowerCase().includes(q)) continue;
     const row = document.createElement('div');
     const isSel = selectedSet.has(obj) || selectedNode === obj;
+    const icon = obj.isPointLight ? SVG_SUN : obj.userData.isImported ? SVG_MODEL : SVG_CUBE;
     row.className = `tree-row child${isSel ? ' selected' : ''}`;
     row.innerHTML = `
       <div class="tree-left">
-        ${obj.isPointLight ? SVG_SUN : SVG_CUBE}
+        ${icon}
         <span class="tree-name">${obj.name}</span>
       </div>
       <button class="tree-vis" title="Toggle Visibility">${obj.visible ? '●' : '○'}</button>
@@ -715,11 +854,17 @@ function refreshExplorer() {
 
 function refreshFilesList() {
   const list = document.getElementById('files-list');
+  const importedFiles = getImportedAssetsList().map((a) => ({
+    name: a.sourceFile,
+    note: a.format,
+    importId: a.importId
+  }));
   const files = [
     { name: 'main.js', note: 'OK' },
     { name: 'scene.json', note: `${sceneObjects.length} nodes` },
     { name: 'lighting.env', note: SKY_PRESETS[worldPresetKey].name },
-    { name: 'export.glb', note: 'GLTF 2.0' }
+    { name: 'export.glb', note: 'GLTF 2.0' },
+    ...importedFiles
   ];
   list.innerHTML = '';
   for (const f of files) {
@@ -727,13 +872,18 @@ function refreshFilesList() {
     row.className = 'tree-row';
     row.innerHTML = `
       <div class="tree-left">
-        <svg class="ic sm" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
+        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
         <span class="tree-name">${f.name}</span>
       </div>
       <span style="font-size:10px;color:var(--dim)">${f.note}</span>
     `;
     row.addEventListener('click', () => {
-      if (f.name === 'scene.json') saveSceneJSON();
+      if (f.importId) {
+        const obj = addObject('imported', { importId: f.importId, sourceFile: f.name, format: f.note }, true);
+        selectNode(obj);
+        focusOnObject(obj);
+        showToast(`Spawned ${obj.name}`);
+      } else if (f.name === 'scene.json') saveSceneJSON();
       else if (f.name === 'export.glb') exportGLB();
       else if (f.name === 'lighting.env') selectNode('environment');
       else showToast('Select a node to edit its script in Properties');
@@ -853,6 +1003,49 @@ function renderProperties() {
   const obj = selectedNode;
   const deg = (r) => ((r * 180) / Math.PI).toFixed(1);
 
+  if (obj.userData.isImported && showSection('import model glb gltf obj mesh animation clip')) {
+    const animState = animationMixers.get(obj.uuid);
+    const clips = obj.userData.clips || [];
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    const clipOptions = clips.map((c, idx) =>
+      `<option value="${idx}" ${animState && animState.clipIdx === idx ? 'selected' : ''}>${c.name || `Animation ${idx + 1}`}</option>`
+    ).join('');
+    sec.innerHTML = `
+      <div class="prop-section-title">Imported 3D Model (${obj.userData.format || '3D'})</div>
+      <div class="meta-badge"><span>File</span><strong>${obj.userData.sourceFile || 'Model'}</strong></div>
+      <div class="meta-badge"><span>Geometry</span><strong>${obj.userData.meshCount || 1} mesh • ${(obj.userData.triCount || 0).toLocaleString()} tris</strong></div>
+      ${clips.length ? `
+        <div class="prop-col">
+          <label>Animation Clip</label>
+          <select id="imp-clip">${clipOptions}</select>
+        </div>
+        <button id="imp-anim-toggle" class="chip-btn">${animState?.playing ? 'Pause Animation' : 'Play Animation'}</button>
+      ` : ''}
+      <button id="imp-reset-mat" class="chip-btn">Restore Original Materials</button>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#imp-reset-mat').addEventListener('click', () => {
+      restoreImportedMaterials(obj);
+      showToast('Restored original model materials');
+    });
+    if (clips.length && animState) {
+      sec.querySelector('#imp-clip').addEventListener('change', (e) => {
+        const idx = Number(e.target.value);
+        animState.action.stop();
+        animState.clipIdx = idx;
+        animState.action = animState.mixer.clipAction(clips[idx]);
+        if (animState.playing) animState.action.play();
+      });
+      sec.querySelector('#imp-anim-toggle').addEventListener('click', (e) => {
+        animState.playing = !animState.playing;
+        animState.action.paused = !animState.playing;
+        if (animState.playing && !animState.action.isRunning()) animState.action.play();
+        e.currentTarget.textContent = animState.playing ? 'Pause Animation' : 'Play Animation';
+      });
+    }
+  }
+
   if (showSection('name identity transform position rotation scale')) {
     const sec = document.createElement('div');
     sec.className = 'prop-section';
@@ -895,21 +1088,27 @@ function renderProperties() {
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
   }
 
-  if (obj.userData.originalMaterial && showSection('material pbr color metalness roughness texture preset emissive glass')) {
-    const m = obj.userData.originalMaterial;
+  if ((obj.userData.originalMaterial || obj.userData.isImported) && showSection('material pbr color metalness roughness texture preset emissive glass')) {
+    const m = obj.userData.originalMaterial || {
+      color: new THREE.Color('#ffffff'),
+      emissive: new THREE.Color('#000000'),
+      emissiveIntensity: 0,
+      metalness: 0.1,
+      roughness: 0.65
+    };
     const sec = document.createElement('div');
     sec.className = 'prop-section';
     const texOpts = TEXTURE_NAMES.map((t) => `<option value="${t.id}" ${t.id === (obj.userData.textureId || 'none') ? 'selected' : ''}>${t.label}</option>`).join('');
     const presetsHtml = MATERIAL_PRESETS.map((p) => `<button class="chip-btn" data-mp="${p.id}">${p.label}</button>`).join('');
     sec.innerHTML = `
-      <div class="prop-section-title">Material (PBR)</div>
+      <div class="prop-section-title">${obj.userData.isImported ? 'Material Override (PBR)' : 'Material (PBR)'}</div>
       <div class="preset-chips">${presetsHtml}</div>
-      <div class="prop-row"><label>Color</label><input id="m-col" type="color" value="#${m.color.getHexString()}" /></div>
+      <div class="prop-row"><label>Color Tint</label><input id="m-col" type="color" value="#${m.color.getHexString()}" /></div>
       <div class="prop-row"><label>Emissive</label><input id="m-emi" type="color" value="#${m.emissive.getHexString()}" /></div>
       <div class="prop-col"><label><span>Emissive Power</span><span>${m.emissiveIntensity.toFixed(2)}</span></label><input id="m-emii" type="range" min="0" max="4" step="0.1" value="${m.emissiveIntensity}" /></div>
       <div class="prop-col"><label><span>Metalness</span><span>${m.metalness.toFixed(2)}</span></label><input id="m-met" type="range" min="0" max="1" step="0.02" value="${m.metalness}" /></div>
       <div class="prop-col"><label><span>Roughness</span><span>${m.roughness.toFixed(2)}</span></label><input id="m-rgh" type="range" min="0.04" max="1" step="0.02" value="${m.roughness}" /></div>
-      <div class="prop-col"><label><span>Texture</span></label><select id="m-tex">${texOpts}</select></div>
+      ${obj.userData.isImported ? '' : `<div class="prop-col"><label><span>Texture</span></label><select id="m-tex">${texOpts}</select></div>`}
     `;
     body.appendChild(sec);
     sec.querySelectorAll('[data-mp]').forEach((b) => {
@@ -919,7 +1118,9 @@ function renderProperties() {
       });
     });
     const bindM = (sel, key, isRange = false) => {
-      sec.querySelector(sel).addEventListener('input', (e) => {
+      const el = sec.querySelector(sel);
+      if (!el) return;
+      el.addEventListener('input', (e) => {
         const val = isRange ? Number(e.target.value) : e.target.value;
         applyMaterialProps(obj, { [key]: val });
         if (isRange) e.target.previousElementSibling.lastElementChild.textContent = val.toFixed(2);
@@ -993,6 +1194,33 @@ function renderProperties() {
 // ==================== ASSETS SHELF & TIMELINE ====================
 function populateAssetsShelf() {
   const wrap = document.getElementById('drawer-assets');
+  wrap.innerHTML = '';
+
+  const importBtn = document.createElement('button');
+  importBtn.className = 'asset-card import-card';
+  importBtn.textContent = '⬆ Import .GLB / .GLTF / .OBJ';
+  importBtn.addEventListener('click', triggerModelFilePicker);
+  wrap.appendChild(importBtn);
+
+  // Reusable cards for any models imported during this session
+  for (const entry of getImportedAssetsList()) {
+    const btn = document.createElement('button');
+    btn.className = 'asset-card imported-item';
+    btn.textContent = `+ ${entry.baseName} (${entry.format})`;
+    btn.addEventListener('click', () => {
+      const obj = addObject('imported', {
+        importId: entry.importId,
+        sourceFile: entry.sourceFile,
+        format: entry.format,
+        name: `${entry.baseName}_${objectCounter++}`
+      }, true);
+      selectNode(obj);
+      focusOnObject(obj);
+      hapticImpact('light');
+    });
+    wrap.appendChild(btn);
+  }
+
   const prefabs = [
     ['deck', 'Pergola Deck'],
     ['firepit', 'Stone Fire Pit'],
@@ -1009,7 +1237,6 @@ function populateAssetsShelf() {
     ['crate', 'Wood Crate'],
     ['pointLight', 'Point Light']
   ];
-  wrap.innerHTML = '';
   for (const [kind, label] of prefabs) {
     const btn = document.createElement('button');
     btn.className = 'asset-card';
@@ -1142,7 +1369,7 @@ function updateStatusBar() {
   document.getElementById('sb-tris').textContent = `${countSceneTriangles().toLocaleString()} tris`;
 }
 
-// ==================== RAYCAST SELECTION ====================
+// ==================== RAYCAST SELECTION & DRAG-AND-DROP ====================
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downPos = { x: 0, y: 0 };
@@ -1181,6 +1408,32 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   }
 });
 
+// Drag & Drop .GLB / .GLTF / .OBJ directly onto viewport
+const dropOverlay = document.getElementById('drop-overlay');
+let dragDepth = 0;
+
+viewportFrame.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragDepth++;
+  dropOverlay.classList.remove('hidden');
+});
+viewportFrame.addEventListener('dragover', (e) => {
+  e.preventDefault();
+});
+viewportFrame.addEventListener('dragleave', (e) => {
+  e.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.classList.add('hidden');
+});
+viewportFrame.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.add('hidden');
+  if (e.dataTransfer?.files?.length) {
+    handleModelImport(e.dataTransfer.files);
+  }
+});
+
 // ==================== SAVE / EXPORT ====================
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -1199,6 +1452,11 @@ function saveSceneJSON() {
 
 function exportGLB() {
   const exporter = new GLTFExporter();
+  const prevShade = shadingMode;
+  if (prevShade !== 'rendered') {
+    shadingMode = 'rendered';
+    for (const o of sceneObjects) applyShadingToObj(o);
+  }
   const group = new THREE.Group();
   for (const o of sceneObjects) {
     if (!o.isLight) group.add(o.clone(true));
@@ -1209,6 +1467,10 @@ function exportGLB() {
       downloadBlob(new Blob([res], { type: 'model/gltf-binary' }), 'aether3d-scene.glb');
       showToast('Exported aether3d-scene.glb');
       logOutput('Exported binary GLB mesh.');
+      if (prevShade !== 'rendered') {
+        shadingMode = prevShade;
+        for (const o of sceneObjects) applyShadingToObj(o);
+      }
     },
     (err) => showToast(`Export error: ${err.message}`),
     { binary: true }
@@ -1232,8 +1494,7 @@ document.getElementById('btn-main-menu').addEventListener('click', (e) => {
 
 document.getElementById('btn-project').addEventListener('click', (e) => {
   e.stopPropagation();
-  const dd = document.getElementById('main-menu-dd');
-  dd.classList.toggle('hidden');
+  document.getElementById('main-menu-dd').classList.toggle('hidden');
 });
 
 document.getElementById('btn-quick-add').addEventListener('click', (e) => {
@@ -1247,6 +1508,19 @@ document.getElementById('btn-quick-add').addEventListener('click', (e) => {
 document.getElementById('btn-exp-add').addEventListener('click', (e) => {
   e.stopPropagation();
   document.getElementById('quick-add-menu').classList.toggle('hidden');
+});
+
+// Model import triggers
+document.getElementById('menu-import-model').addEventListener('click', triggerModelFilePicker);
+document.getElementById('btn-pop-import-model').addEventListener('click', triggerModelFilePicker);
+document.getElementById('btn-exp-import').addEventListener('click', triggerModelFilePicker);
+document.getElementById('btn-files-import').addEventListener('click', triggerModelFilePicker);
+
+document.getElementById('model-import-input').addEventListener('change', (e) => {
+  if (e.target.files?.length) {
+    handleModelImport(e.target.files);
+  }
+  e.target.value = '';
 });
 
 document.querySelectorAll('#quick-add-menu [data-add]').forEach((b) => {
@@ -1396,19 +1670,7 @@ document.getElementById('btn-space').addEventListener('click', (e) => {
   showToast(`Space: ${next.toUpperCase()}`);
 });
 
-document.getElementById('btn-focus').addEventListener('click', () => {
-  if (selectedNode && typeof selectedNode !== 'string') {
-    const box = new THREE.Box3().setFromObject(selectedNode);
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3()).length() || 3;
-    orbit.target.copy(center);
-    camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
-  } else {
-    orbit.target.set(0.6, 1.1, 0.8);
-    camera.position.set(11.8, 9.4, 13.6);
-  }
-  orbit.update();
-});
+document.getElementById('btn-focus').addEventListener('click', () => focusOnObject(selectedNode));
 
 document.getElementById('btn-toggle-bloom').addEventListener('click', (e) => {
   bloomEnabled = !bloomEnabled;
@@ -1420,7 +1682,6 @@ document.getElementById('btn-toggle-grid').addEventListener('click', (e) => {
   gridHelper.visible = !gridHelper.visible;
   e.currentTarget.classList.toggle('active-soft', gridHelper.visible);
 });
-document.getElementById('btn-toggle-grid').classList.remove('active-soft');
 
 document.getElementById('btn-cycle-shade').addEventListener('click', () => {
   const nextIdx = (SHADING_ORDER.indexOf(shadingMode) + 1) % SHADING_ORDER.length;
@@ -1482,6 +1743,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'w') setTool('translate');
   else if (e.key.toLowerCase() === 'e') setTool('rotate');
   else if (e.key.toLowerCase() === 's') setTool('scale');
+  else if (e.key.toLowerCase() === 'f') focusOnObject(selectedNode);
   else if (e.key.toLowerCase() === 'i') addKeyframe();
   else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
 });
@@ -1505,7 +1767,6 @@ buildBackyardShowcase();
 refreshFilesList();
 handleResize();
 
-// Collapse side docks only on narrow portrait screens; keep full 3-panel layout in landscape!
 if (window.innerWidth < 640) {
   document.getElementById('left-panel').classList.add('closed');
   document.getElementById('right-panel').classList.add('closed');
@@ -1529,6 +1790,13 @@ function animate() {
     document.getElementById('top-fps').textContent = `${fps} fps`;
     fpsFrames = 0;
     fpsAccum = 0;
+  }
+
+  // Advance embedded GLTF/GLB skeletal & keyframe animations
+  if (!playController.paused) {
+    for (const anim of animationMixers.values()) {
+      if (anim.playing) anim.mixer.update(dt);
+    }
   }
 
   if (playController.active) {

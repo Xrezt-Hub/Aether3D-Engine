@@ -73,6 +73,7 @@
       <button id="menu-empty">New Empty Studio Floor</button>
       <div class="menu-sep"></div>
       <div class="menu-label">Import / Export</div>
+      <button id="menu-import-model" class="menu-highlight">Import 3D Model (.glb / .gltf / .obj)</button>
       <button id="menu-save-json">Save Project (.json)</button>
       <button id="menu-load-json">Open Project (.json)</button>
       <button id="menu-export-glb">Export Scene (.glb)</button>
@@ -84,9 +85,13 @@
       <button data-quality="3">Ultra (Sharp PBR)</button>
     </div>
     <input id="file-import-input" type="file" accept=".json" class="hidden" />
+    <input id="model-import-input" type="file" accept=".glb,.gltf,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp" multiple class="hidden" />
 
     <!-- QUICK ADD POPOVER (ABOVE + BUTTON) -->
     <div id="quick-add-menu" class="studio-menu quick-add-popover hidden">
+      <div class="menu-label">External 3D Model</div>
+      <button id="btn-pop-import-model" class="menu-highlight">⬆ Import .GLB / .GLTF / .OBJ...</button>
+      <div class="menu-sep"></div>
       <div class="menu-label">Primitives</div>
       <button data-add="box">Cube</button>
       <button data-add="sphere">Sphere</button>
@@ -130,6 +135,9 @@
           <div class="sub-header">
             <span>Explorer</span>
             <div class="sub-actions">
+              <button id="btn-exp-import" class="mini-ic-btn" title="Import 3D Model (.glb/.gltf/.obj)">
+                <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </button>
               <button id="btn-exp-add" class="mini-ic-btn" title="Add Node">+</button>
               <button id="btn-exp-focus-search" class="mini-ic-btn" title="Search">
                 <svg class="ic sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -150,6 +158,9 @@
         <div id="view-files" class="dock-content hidden">
           <div class="sub-header">
             <span>Project Files</span>
+            <div class="sub-actions">
+              <button id="btn-files-import" class="mini-ic-btn" title="Import 3D Model">+</button>
+            </div>
           </div>
           <div id="files-list" class="tree-list"></div>
         </div>
@@ -159,6 +170,15 @@
       <div id="center-column">
         <main id="viewport-frame">
           <canvas id="viewport-canvas"></canvas>
+
+          <!-- DRAG & DROP OVERLAY -->
+          <div id="drop-overlay" class="drop-overlay hidden">
+            <div class="drop-card">
+              <svg class="ic lg" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>
+              <strong>Drop 3D Model to Import</strong>
+              <span>Supports .GLB, .GLTF (+ .bin/textures), and .OBJ (+ .mtl)</span>
+            </div>
+          </div>
 
           <!-- LEFT VERTICAL FLOATING GIZMO PILL -->
           <div id="left-gizmo-pill" class="vp-pill vertical-pill">
@@ -191,7 +211,7 @@
             <button id="btn-toggle-bloom" title="Toggle Post Bloom">
               <svg class="ic" viewBox="0 0 24 24"><polyline points="3 12 7 12 10 5 14 19 17 12 21 12"/></svg>
             </button>
-            <button id="btn-toggle-grid" class="active-soft" title="Toggle Floor Grid">
+            <button id="btn-toggle-grid" title="Toggle Floor Grid">
               <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="4" x2="10" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
             </button>
             <button id="btn-cycle-shade" title="Cycle Shading (Rendered / Clay / Wire / Normals)">
@@ -201,7 +221,7 @@
           </div>
 
           <!-- INTERACTIVE 3D VIEWCUBE GIZMO -->
-          <div id="viewcube-wrap" title="Drag or Tap Faces to Orbit">
+          <div id="viewcube-wrap" title="Tap Faces to Snap View">
             <canvas id="viewcube-canvas" width="128" height="128"></canvas>
           </div>
 
@@ -210,7 +230,7 @@
             <button id="btn-del" title="Delete Selected (Del)">
               <svg class="ic" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
             </button>
-            <button id="btn-quick-add" class="add-circle-btn" title="Add Object">
+            <button id="btn-quick-add" class="add-circle-btn" title="Add Object / Import Model">
               <svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
             <button id="btn-dup" title="Duplicate Selected (Shift+D)">
