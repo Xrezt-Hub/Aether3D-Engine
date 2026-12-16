@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hapticImpact } from './mobileBridge.js';
+import { compileLFSScript } from './lfs.js';
 
 export class PlayModeController {
   constructor({ scene, camera, getObjects, onToast, onStop, onLog }) {
@@ -39,7 +40,9 @@ export class PlayModeController {
     this.dynamicVels = new Map();
     this.particles = [];
     this.particleGeo = new THREE.SphereGeometry(0.1, 6, 6);
-    this.compiledScripts = new Map();
+    this.lfsScripts = new Map();
+    this.jsScripts = new Map();
+    this.touchCooldowns = new Map();
 
     this.tempBox = new THREE.Box3();
     this.playerHalf = new THREE.Vector3(0.4, 0.9, 0.4);
@@ -206,6 +209,23 @@ export class PlayModeController {
     return group;
   }
 
+  captureMaterialSnapshot(obj) {
+    const matSnaps = [];
+    obj.traverse((c) => {
+      if (!c.isMesh || !c.material) return;
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      for (const m of mats) {
+        matSnaps.push({
+          mat: m,
+          color: m.color ? m.color.clone() : null,
+          emissive: m.emissive ? m.emissive.clone() : null,
+          emissiveIntensity: 'emissiveIntensity' in m ? m.emissiveIntensity : undefined
+        });
+      }
+    });
+    return matSnaps;
+  }
+
   start() {
     this.active = true;
     this.paused = false;
@@ -214,30 +234,9 @@ export class PlayModeController {
     this.totalCoins = 0;
     this.snapshots.clear();
     this.dynamicVels.clear();
-    this.compiledScripts.clear();
-
-    const objects = this.getObjects();
-    for (const obj of objects) {
-      this.snapshots.set(obj.uuid, {
-        pos: obj.position.clone(),
-        rot: obj.rotation.clone(),
-        scale: obj.scale.clone(),
-        visible: obj.visible
-      });
-      obj.userData._basePos = obj.position.clone();
-      obj.userData._collected = false;
-      if (obj.userData.role === 'coin') this.totalCoins++;
-      if (obj.userData.role === 'dynamic') this.dynamicVels.set(obj.uuid, new THREE.Vector3());
-      if (obj.userData.script && obj.userData.script.trim()) {
-        try {
-          const fn = new Function('obj', 'dt', 'time', 'api', obj.userData.script);
-          this.compiledScripts.set(obj.uuid, fn);
-        } catch (err) {
-          this.onLog(`Script error (${obj.name}): ${err.message}`);
-          this.onToast(`Script error on ${obj.name}`);
-        }
-      }
-    }
+    this.lfsScripts.clear();
+    this.jsScripts.clear();
+    this.touchCooldowns.clear();
 
     this.pos.set(0, 1.6, 8.2);
     this.vel.set(0, 0, 0);
@@ -246,6 +245,56 @@ export class PlayModeController {
     this.grounded = false;
     this.jumpsLeft = 2;
 
+    const runtimeApi = {
+      playerPos: this.pos,
+      log: (msg) => this.onLog(msg),
+      spawnBurst: (origin, colorHex, count) => this.spawnBurst(origin, colorHex, count),
+      launchPlayer: (force) => {
+        this.vel.y = force;
+        this.grounded = false;
+        this.jumpsLeft = 1;
+        hapticImpact('heavy');
+      }
+    };
+
+    const objects = this.getObjects();
+    for (const obj of objects) {
+      this.snapshots.set(obj.uuid, {
+        pos: obj.position.clone(),
+        rot: obj.rotation.clone(),
+        scale: obj.scale.clone(),
+        visible: obj.visible,
+        materials: this.captureMaterialSnapshot(obj)
+      });
+      obj.userData._basePos = obj.position.clone();
+      obj.userData._collected = false;
+      if (obj.userData.role === 'coin') this.totalCoins++;
+      if (obj.userData.role === 'dynamic') this.dynamicVels.set(obj.uuid, new THREE.Vector3());
+
+      if (obj.userData.script && obj.userData.script.trim()) {
+        const lang = obj.userData.scriptLang || 'lfs';
+        if (lang === 'js') {
+          try {
+            const fn = new Function('obj', 'dt', 'time', 'api', obj.userData.script);
+            this.jsScripts.set(obj.uuid, fn);
+          } catch (err) {
+            this.onLog(`JS error (${obj.name}): ${err.message}`);
+            this.onToast(`Script error on ${obj.name}`);
+          }
+        } else {
+          try {
+            const createLfs = compileLFSScript(obj.userData.script);
+            const instance = createLfs(obj, runtimeApi);
+            instance.start();
+            this.lfsScripts.set(obj.uuid, instance);
+          } catch (err) {
+            this.onLog(`LFS error (${obj.name}): ${err.message}`);
+            this.onToast(`LFS error on ${obj.name}`);
+          }
+        }
+      }
+    }
+
     if (!this.playerGroup) this.playerGroup = this.buildPlayerMesh();
     this.playerGroup.visible = !this.firstPerson;
     this.playerGroup.position.copy(this.pos);
@@ -253,7 +302,7 @@ export class PlayModeController {
 
     this.updateHud();
     hapticImpact('medium');
-    this.onLog('Simulation started.');
+    this.onLog(`Simulation started (${this.lfsScripts.size} LFS script${this.lfsScripts.size === 1 ? '' : 's'} active).`);
   }
 
   setPaused(p) {
@@ -286,11 +335,20 @@ export class PlayModeController {
         obj.rotation.copy(snap.rot);
         obj.scale.copy(snap.scale);
         obj.visible = snap.visible;
+        for (const ms of snap.materials || []) {
+          if (ms.color && ms.mat.color) ms.mat.color.copy(ms.color);
+          if (ms.emissive && ms.mat.emissive) ms.mat.emissive.copy(ms.emissive);
+          if (ms.emissiveIntensity !== undefined && 'emissiveIntensity' in ms.mat) {
+            ms.mat.emissiveIntensity = ms.emissiveIntensity;
+          }
+        }
       }
       delete obj.userData._collected;
       delete obj.userData._basePos;
     }
 
+    this.lfsScripts.clear();
+    this.jsScripts.clear();
     hapticImpact('light');
     this.onLog('Simulation stopped. Scene state restored.');
   }
@@ -340,6 +398,19 @@ export class PlayModeController {
       `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
 
+  triggerTouchHook(obj, step) {
+    const lfs = this.lfsScripts.get(obj.uuid);
+    if (!lfs) return;
+    const last = this.touchCooldowns.get(obj.uuid) ?? -999;
+    if (this.elapsed - last < 0.35) return;
+    this.touchCooldowns.set(obj.uuid, this.elapsed);
+    try {
+      lfs.touch(step, this.elapsed);
+    } catch (err) {
+      this.onLog(`LFS touch error (${obj.name}): ${err.message}`);
+    }
+  }
+
   update(dt) {
     if (!this.active || this.paused) return;
     const step = Math.min(dt, 0.05);
@@ -350,12 +421,12 @@ export class PlayModeController {
     const api = { THREE, scene: this.scene, player: this.playerGroup, playerPos: this.pos, objects };
 
     for (const obj of objects) {
-      if (!obj.visible) continue;
+      if (!obj.visible && !this.lfsScripts.has(obj.uuid)) continue;
       const role = obj.userData.role || 'static';
       const spin = obj.userData.spinSpeed || 0;
-      if (spin !== 0) obj.rotation.y += spin * step;
+      if (spin !== 0 && obj.visible) obj.rotation.y += spin * step;
 
-      if (role === 'coin') {
+      if (role === 'coin' && obj.visible) {
         obj.rotation.y += 2.2 * step;
         if (obj.userData._basePos) {
           obj.position.y = obj.userData._basePos.y + Math.sin(this.elapsed * 3.0 + obj.id) * 0.18;
@@ -370,9 +441,24 @@ export class PlayModeController {
         platformDeltas.set(obj.uuid, obj.position.clone().sub(prev));
       }
 
-      const fn = this.compiledScripts.get(obj.uuid);
-      if (fn) {
-        try { fn(obj, step, this.elapsed, api); } catch { /* ignore per-frame */ }
+      const lfs = this.lfsScripts.get(obj.uuid);
+      if (lfs) {
+        const prev = obj.position.clone();
+        try {
+          lfs.update(step, this.elapsed);
+        } catch (err) {
+          this.onLog(`LFS runtime error (${obj.name}): ${err.message}`);
+          this.lfsScripts.delete(obj.uuid);
+        }
+        const delta = obj.position.clone().sub(prev);
+        if (delta.lengthSq() > 0.000001) {
+          platformDeltas.set(obj.uuid, delta);
+        }
+      }
+
+      const jsFn = this.jsScripts.get(obj.uuid);
+      if (jsFn) {
+        try { jsFn(obj, step, this.elapsed, api); } catch { /* ignore per-frame */ }
       }
     }
 
@@ -405,7 +491,6 @@ export class PlayModeController {
     for (const obj of objects) {
       if (!obj.visible || obj.isLight) continue;
       const role = obj.userData.role || 'static';
-      if (role === 'trigger') continue;
 
       this.tempBox.setFromObject(obj);
       if (this.tempBox.isEmpty()) continue;
@@ -417,6 +502,7 @@ export class PlayModeController {
           obj.visible = false;
           this.coinsCollected++;
           this.spawnBurst(center, 0xfbbf24, 14);
+          this.triggerTouchHook(obj, step);
           hapticImpact('medium');
         }
         continue;
@@ -434,6 +520,9 @@ export class PlayModeController {
       const oz = Math.min(pMaxZ, this.tempBox.max.z) - Math.max(pMinZ, this.tempBox.min.z);
 
       if (ox > 0 && oy > 0 && oz > 0) {
+        this.triggerTouchHook(obj, step);
+        if (role === 'trigger') continue;
+
         if (role === 'hazard') {
           this.pos.set(0, 2.0, 8.2);
           this.vel.set(0, 0, 0);
