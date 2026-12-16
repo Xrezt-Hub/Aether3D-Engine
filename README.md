@@ -4,14 +4,31 @@
 
 # Aether3D Engine (Android, iOS & Web)
 
-A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
+A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, **LFS (Learn Fast Script)**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
 
 ## Features
 
+- **Built-In LFS (Learn Fast Script) Coding Language:** Script any 3D object in plain English without semicolons or curly braces—learnable in 2–3 days. Includes a dedicated **Script Studio** tab with one-tap templates, an interactive Quick Guide cheatsheet, line-accurate beginner error messages, `.lfs` import/export, and native 3D game commands (`spin`, `float`, `move`, `goto`, `orbit`, `color`, `glow`, `burst`, `jump_player`, `say`, `hide`, `show`, plus `on start`, `on update`, and `on touch` hooks). Legacy JS scripting is also available via the language toggle.
 - **External 3D Model Importing (`.GLB`, `.GLTF`, `.OBJ`):** Import models via the **Explorer upload button**, **bottom `+` quick-add popover**, **Assets shelf**, **Main Menu**, or **drag-and-drop** onto the viewport. Includes companion `.MTL` / `.BIN` / texture loading, auto-centering & grounding, embedded GLB/GLTF animation clip playback, PBR material overrides with one-click reset, and full Undo/Redo/Duplicate support.
-- **High-End PBR & Studio Lighting**: Real-time `MeshPhysicalMaterial` (metalness, roughness, clearcoat, glass transmission, emissive glow), `ACESFilmicToneMapping`, `2048×2048` `PCFSoftShadowMap`, `RoomEnvironment` reflections, toggleable `UnrealBloomPass`, 7 procedural PBR textures, and 4 studio lighting presets.
+- **High-End PBR & Studio Lighting**: Real-time `MeshPhysicalMaterial`, `ACESFilmicToneMapping`, `2048×2048` `PCFSoftShadowMap`, `RoomEnvironment` reflections, toggleable `UnrealBloomPass`, 7 procedural PBR textures, and 4 studio lighting presets.
 - **Landscape Pro-Studio Workspace**: Explorer & Files dock, interactive 3D ViewCube, Transform Gizmos (`Q/W/E/S`, Local/World space, Grid Snap, Undo/Redo, Duplicate/Delete), Shading Modes (`Rendered`, `Solid`, `Wireframe`, `Normals`), Output console, Asset shelf, Keyframe Timeline, and `.json` / `.glb` export.
 - **Playable 3D Game Mode**: Tap **▶** to spawn an articulated 3D character with 3rd/1st-person camera toggle, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
+
+## Example LFS Script
+
+```lfs
+# Glows and launches the player when touched
+on update
+    spin 1.2
+    float 0.3, 2.0
+end
+
+on touch
+    jump_player 18
+    burst "#fbbf24", 16
+    say "Boosted by {name}!"
+end
+```
 
 ## App Icon & Splash Screen Pipeline
 

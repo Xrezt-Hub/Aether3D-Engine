@@ -28,6 +28,7 @@ import {
   restoreImportedMaterials,
   updateImportedMaterialProps
 } from './engine/modelImporter.js';
+import { compileLFSScript, LFS_TEMPLATES, LFS_CHEATSHEET } from './engine/lfs.js';
 
 initNativeShell();
 
@@ -115,7 +116,7 @@ scene.add(selectionBox);
 
 // ==================== ENGINE STATE ====================
 const sceneObjects = [];
-const animationMixers = new Map(); // obj.uuid -> { mixer, action, playing, clipIdx }
+const animationMixers = new Map();
 let selectedNode = null;
 let selectedSet = new Set();
 let worldPresetKey = 'studioDaylight';
@@ -125,6 +126,7 @@ const SHADING_ORDER = ['rendered', 'solid', 'wireframe', 'normals'];
 const CAM_VIEWS = ['Persp', 'Top', 'Front', 'Side'];
 let camViewIdx = 0;
 let activeTool = 'translate';
+let activeWorkspaceMode = 'home';
 let snapEnabled = false;
 let envExpanded = true;
 let activeDrawer = null;
@@ -169,6 +171,189 @@ function showToast(msg) {
   setTimeout(() => el.remove(), 2400);
 }
 
+// ==================== WORKSPACE MODE & LFS SCRIPT STUDIO ====================
+function validateScriptCode(code, lang = 'lfs') {
+  if (!code || !code.trim()) return { ok: true };
+  try {
+    if (lang === 'js') {
+      new Function('obj', 'dt', 'time', 'api', code);
+    } else {
+      compileLFSScript(code);
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+function getScriptTargetObject() {
+  if (selectedNode && typeof selectedNode !== 'string') return selectedNode;
+  const sel = document.getElementById('sw-node-select');
+  const found = sceneObjects.find((o) => o.uuid === sel.value);
+  return found || sceneObjects.find((o) => o.name !== 'Ground') || sceneObjects[0] || null;
+}
+
+function syncScriptWorkspace() {
+  const sel = document.getElementById('sw-node-select');
+  const editor = document.getElementById('sw-editor');
+  const errBox = document.getElementById('sw-error');
+
+  sel.innerHTML = '';
+  for (const obj of sceneObjects) {
+    const opt = document.createElement('option');
+    opt.value = obj.uuid;
+    const hasScript = obj.userData.script && obj.userData.script.trim();
+    opt.textContent = hasScript ? `${obj.name} (${(obj.userData.scriptLang || 'lfs').toUpperCase()})` : obj.name;
+    sel.appendChild(opt);
+  }
+
+  const target = getScriptTargetObject();
+  if (!target) {
+    editor.value = '';
+    errBox.classList.add('hidden');
+    return;
+  }
+
+  sel.value = target.uuid;
+  const lang = target.userData.scriptLang || 'lfs';
+  document.getElementById('sw-lang-lfs').classList.toggle('active', lang === 'lfs');
+  document.getElementById('sw-lang-js').classList.toggle('active', lang === 'js');
+  editor.value = target.userData.script || '';
+  errBox.classList.add('hidden');
+}
+
+function setWorkspaceMode(mode) {
+  activeWorkspaceMode = mode;
+  document.querySelectorAll('#workspace-modes button').forEach((x) => {
+    x.classList.toggle('active', x.dataset.mode === mode);
+  });
+
+  const isScript = mode === 'script';
+  document.getElementById('viewport-frame').classList.toggle('hidden', isScript);
+  document.getElementById('script-workspace').classList.toggle('hidden', !isScript);
+
+  if (isScript) {
+    if (!selectedNode || typeof selectedNode === 'string') {
+      const firstEditable = sceneObjects.find((o) => o.name !== 'Ground') || sceneObjects[0];
+      if (firstEditable) selectNode(firstEditable);
+    }
+    syncScriptWorkspace();
+  } else if (mode === 'model') {
+    if (activeDrawer !== 'assets') setDrawer('assets');
+    setTimeout(handleResize, 30);
+  } else {
+    setTimeout(handleResize, 30);
+  }
+}
+
+function initScriptStudioUI() {
+  const tplWrap = document.getElementById('sw-templates');
+  tplWrap.innerHTML = '';
+  for (const tpl of LFS_TEMPLATES) {
+    const btn = document.createElement('button');
+    btn.className = 'sw-tpl-btn';
+    btn.textContent = tpl.label;
+    btn.addEventListener('click', () => {
+      const target = getScriptTargetObject();
+      if (!target) return;
+      target.userData.scriptLang = 'lfs';
+      target.userData.script = tpl.code;
+      syncScriptWorkspace();
+      refreshExplorer();
+      renderProperties();
+      refreshFilesList();
+      document.getElementById('sb-script-status').textContent = 'main.lfs OK';
+      logOutput(`Loaded LFS template "${tpl.label}" onto ${target.name}.`);
+      showToast(`Loaded "${tpl.label}"`);
+    });
+    tplWrap.appendChild(btn);
+  }
+
+  const csWrap = document.getElementById('sw-cheatsheet');
+  csWrap.innerHTML = '';
+  for (const [syntax, desc] of LFS_CHEATSHEET) {
+    const row = document.createElement('div');
+    row.className = 'cs-row';
+    row.title = 'Tap to insert snippet into editor';
+    row.innerHTML = `<div class="cs-code">${syntax}</div><div class="cs-desc">${desc}</div>`;
+    row.addEventListener('click', () => {
+      const ta = document.getElementById('sw-editor');
+      const insert = syntax.includes('...') ? syntax.replace('...', '\n    # code here\n') : syntax;
+      ta.value = ta.value ? `${ta.value.trimEnd()}\n${insert}` : insert;
+      ta.focus();
+    });
+    csWrap.appendChild(row);
+  }
+
+  document.getElementById('sw-node-select').addEventListener('change', (e) => {
+    const obj = sceneObjects.find((o) => o.uuid === e.target.value);
+    if (obj) selectNode(obj);
+  });
+
+  const switchLang = (lang) => {
+    const target = getScriptTargetObject();
+    if (!target) return;
+    target.userData.scriptLang = lang;
+    syncScriptWorkspace();
+    renderProperties();
+  };
+  document.getElementById('sw-lang-lfs').addEventListener('click', () => switchLang('lfs'));
+  document.getElementById('sw-lang-js').addEventListener('click', () => switchLang('js'));
+
+  const saveFromStudio = () => {
+    const target = getScriptTargetObject();
+    if (!target) return false;
+    const code = document.getElementById('sw-editor').value;
+    const lang = target.userData.scriptLang || 'lfs';
+    const errBox = document.getElementById('sw-error');
+    const res = validateScriptCode(code, lang);
+    if (!res.ok) {
+      errBox.textContent = res.error;
+      errBox.classList.remove('hidden');
+      document.getElementById('sb-script-status').textContent = `${lang.toUpperCase()} ERR`;
+      logOutput(`${lang.toUpperCase()} error on ${target.name}: ${res.error}`);
+      return false;
+    }
+    errBox.classList.add('hidden');
+    target.userData.script = code;
+    document.getElementById('sb-script-status').textContent = 'main.lfs OK';
+    pushUndoState();
+    refreshExplorer();
+    renderProperties();
+    refreshFilesList();
+    logOutput(`Saved ${lang.toUpperCase()} script on ${target.name}.`);
+    showToast(`Saved ${target.name}.${lang}`);
+    return true;
+  };
+
+  document.getElementById('sw-apply').addEventListener('click', saveFromStudio);
+  document.getElementById('sw-run').addEventListener('click', () => {
+    if (saveFromStudio()) {
+      setWorkspaceMode('home');
+      startPlayMode();
+    }
+  });
+  document.getElementById('sw-clear').addEventListener('click', () => {
+    const target = getScriptTargetObject();
+    if (!target) return;
+    document.getElementById('sw-editor').value = '';
+    document.getElementById('sw-error').classList.add('hidden');
+    target.userData.script = '';
+    refreshExplorer();
+    renderProperties();
+    refreshFilesList();
+  });
+  document.getElementById('sw-export-lfs').addEventListener('click', () => {
+    const target = getScriptTargetObject();
+    if (!target) return;
+    const code = document.getElementById('sw-editor').value || '';
+    const ext = (target.userData.scriptLang || 'lfs') === 'js' ? 'js' : 'lfs';
+    downloadBlob(new Blob([code], { type: 'text/plain' }), `${target.name}.${ext}`);
+    showToast(`Exported ${target.name}.${ext}`);
+  });
+  document.getElementById('sw-close').addEventListener('click', () => setWorkspaceMode('home'));
+}
+
 // ==================== PLAY MODE ====================
 const playController = new PlayModeController({
   scene,
@@ -182,6 +367,9 @@ const playController = new PlayModeController({
 let savedEditorCam = { pos: camera.position.clone(), target: orbit.target.clone() };
 
 function startPlayMode() {
+  if (activeWorkspaceMode === 'script') {
+    setWorkspaceMode('home');
+  }
   if (playController.active) {
     if (playController.paused) {
       playController.setPaused(false);
@@ -375,6 +563,7 @@ function setupModelAnimations(obj, clips) {
 function addObject(kind, overrides = {}, recordUndo = true) {
   let obj;
   let role = overrides.role || 'static';
+  const scriptLang = overrides.scriptLang || 'lfs';
 
   if (kind === 'imported') {
     const inst = instantiateImportedAsset(overrides.importId, overrides.name);
@@ -396,13 +585,13 @@ function addObject(kind, overrides = {}, recordUndo = true) {
         moveSpeed: overrides.moveSpeed ?? 1.4,
         spinSpeed: overrides.spinSpeed ?? 0,
         keyframes: overrides.keyframes || [],
-        script: overrides.script || ''
+        script: overrides.script || '',
+        scriptLang
       };
       if (inst.entry.animations?.length) {
         setupModelAnimations(obj, inst.entry.animations);
       }
     } else {
-      // Fallback placeholder if reopening a saved JSON from another session
       const phMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', wireframe: true });
       obj = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), phMat);
       obj.name = overrides.name || `Missing_${overrides.sourceFile || 'Model'}`;
@@ -415,7 +604,8 @@ function addObject(kind, overrides = {}, recordUndo = true) {
         missingSource: true,
         role,
         keyframes: overrides.keyframes || [],
-        script: overrides.script || ''
+        script: overrides.script || '',
+        scriptLang
       };
       logOutput(`Re-import "${overrides.sourceFile}" to restore external mesh data.`);
     }
@@ -435,7 +625,13 @@ function addObject(kind, overrides = {}, recordUndo = true) {
     light.add(bulb);
     light.position.set(...(overrides.pos || [0, 3.5, 0]));
     light.name = overrides.name || `PointLight_${objectCounter++}`;
-    light.userData = { kind: 'pointLight', role: 'static', keyframes: [], script: '' };
+    light.userData = {
+      kind: 'pointLight',
+      role: 'static',
+      keyframes: [],
+      script: overrides.script || '',
+      scriptLang
+    };
     obj = light;
   } else {
     const matOpts = {
@@ -512,7 +708,8 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       moveSpeed: overrides.moveSpeed ?? 1.4,
       spinSpeed: overrides.spinSpeed ?? 0,
       keyframes: overrides.keyframes || [],
-      script: overrides.script || ''
+      script: overrides.script || '',
+      scriptLang
     };
     applyMaterialProps(obj, matOpts);
     applyShadingToObj(obj);
@@ -582,10 +779,31 @@ function buildBackyardShowcase() {
     material: { color: '#9ea5af', metalness: 0.05, roughness: 0.78 }
   }, false);
 
+  // Includes a starter LFS script so players can inspect & test LFS right away!
   addObject('firepit', {
     name: 'stone_fire_pit',
     pos: [2.2, 0, 3.8],
-    material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 }
+    material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 },
+    scriptLang: 'lfs',
+    script: `# Starter LFS Script — warms up when the player approaches!
+on start
+    lit = false
+end
+
+on update
+    if player_dist below 4.5
+        ember = 0.55 + sin(time * 5.0) * 0.25
+        glow ember, "#f97316"
+        if not lit
+            lit = true
+            say "Campfire lit! Enjoy the warmth."
+            burst "#f97316", 14
+        end
+    else
+        glow 0.0
+        lit = false
+    end
+end`
   }, false);
 
   addObject('chair', {
@@ -608,7 +826,7 @@ function buildBackyardShowcase() {
 
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded architectural studio scene (5 nodes).');
+  logOutput('Loaded architectural studio scene with starter LFS script on stone_fire_pit.');
 }
 
 function buildEmptyFloor() {
@@ -675,6 +893,7 @@ function selectNode(node) {
   refreshExplorer();
   renderProperties();
   renderTimelineMarkers();
+  if (activeWorkspaceMode === 'script') syncScriptWorkspace();
   updateStatusBar();
 }
 
@@ -691,6 +910,7 @@ function deleteSelected() {
   pushUndoState();
   refreshExplorer();
   renderProperties();
+  refreshFilesList();
   updateStatusBar();
   hapticImpact('light');
   logOutput(`Deleted ${targets.length} node(s).`);
@@ -721,7 +941,8 @@ function serializeObject(obj) {
     moveSpeed: obj.userData.moveSpeed,
     spinSpeed: obj.userData.spinSpeed,
     keyframes: JSON.parse(JSON.stringify(obj.userData.keyframes || [])),
-    script: obj.userData.script || ''
+    script: obj.userData.script || '',
+    scriptLang: obj.userData.scriptLang || 'lfs'
   };
   if (obj.userData.isImported) {
     base.importId = obj.userData.importId;
@@ -748,7 +969,7 @@ function serializeObject(obj) {
 }
 
 function serializeScene() {
-  return { version: 2, worldPreset: worldPresetKey, objects: sceneObjects.map(serializeObject) };
+  return { version: 3, worldPreset: worldPresetKey, objects: sceneObjects.map(serializeObject) };
 }
 
 function clearScene() {
@@ -767,6 +988,7 @@ function loadSceneData(data, recordUndo = true) {
   if (recordUndo) pushUndoState();
   refreshExplorer();
   renderProperties();
+  refreshFilesList();
   updateStatusBar();
 }
 
@@ -832,13 +1054,18 @@ function refreshExplorer() {
     const row = document.createElement('div');
     const isSel = selectedSet.has(obj) || selectedNode === obj;
     const icon = obj.isPointLight ? SVG_SUN : obj.userData.isImported ? SVG_MODEL : SVG_CUBE;
+    const hasScript = obj.userData.script && obj.userData.script.trim();
+    const langBadge = hasScript ? `<span class="lfs-mini-badge">${(obj.userData.scriptLang || 'lfs').toUpperCase()}</span>` : '';
     row.className = `tree-row child${isSel ? ' selected' : ''}`;
     row.innerHTML = `
       <div class="tree-left">
         ${icon}
         <span class="tree-name">${obj.name}</span>
       </div>
-      <button class="tree-vis" title="Toggle Visibility">${obj.visible ? '●' : '○'}</button>
+      <div class="tree-right">
+        ${langBadge}
+        <button class="tree-vis" title="Toggle Visibility">${obj.visible ? '●' : '○'}</button>
+      </div>
     `;
     row.addEventListener('click', (e) => {
       if (e.target.classList.contains('tree-vis')) {
@@ -854,13 +1081,20 @@ function refreshExplorer() {
 
 function refreshFilesList() {
   const list = document.getElementById('files-list');
+  const scriptFiles = sceneObjects
+    .filter((o) => o.userData.script && o.userData.script.trim())
+    .map((o) => ({
+      name: `${o.name}.${(o.userData.scriptLang || 'lfs') === 'js' ? 'js' : 'lfs'}`,
+      note: (o.userData.scriptLang || 'lfs').toUpperCase(),
+      scriptObj: o
+    }));
   const importedFiles = getImportedAssetsList().map((a) => ({
     name: a.sourceFile,
     note: a.format,
     importId: a.importId
   }));
   const files = [
-    { name: 'main.js', note: 'OK' },
+    ...scriptFiles,
     { name: 'scene.json', note: `${sceneObjects.length} nodes` },
     { name: 'lighting.env', note: SKY_PRESETS[worldPresetKey].name },
     { name: 'export.glb', note: 'GLTF 2.0' },
@@ -872,13 +1106,16 @@ function refreshFilesList() {
     row.className = 'tree-row';
     row.innerHTML = `
       <div class="tree-left">
-        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
+        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24" style="${f.scriptObj ? 'color:#60a5fa' : ''}"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
         <span class="tree-name">${f.name}</span>
       </div>
       <span style="font-size:10px;color:var(--dim)">${f.note}</span>
     `;
     row.addEventListener('click', () => {
-      if (f.importId) {
+      if (f.scriptObj) {
+        selectNode(f.scriptObj);
+        setWorkspaceMode('script');
+      } else if (f.importId) {
         const obj = addObject('imported', { importId: f.importId, sourceFile: f.name, format: f.note }, true);
         selectNode(obj);
         focusOnObject(obj);
@@ -886,7 +1123,6 @@ function refreshFilesList() {
       } else if (f.name === 'scene.json') saveSceneJSON();
       else if (f.name === 'export.glb') exportGLB();
       else if (f.name === 'lighting.env') selectNode('environment');
-      else showToast('Select a node to edit its script in Properties');
     });
     list.appendChild(row);
   }
@@ -1075,6 +1311,7 @@ function renderProperties() {
     sec.querySelector('#p-name').addEventListener('change', (e) => {
       obj.name = e.target.value.trim() || obj.name;
       refreshExplorer();
+      refreshFilesList();
     });
     const bindN = (id, fn) => sec.querySelector(id).addEventListener('change', (e) => { fn(Number(e.target.value) || 0); pushUndoState(); });
     bindN('#px', (v) => { obj.position.x = v; });
@@ -1165,28 +1402,78 @@ function renderProperties() {
     });
   }
 
-  if (showSection('script code javascript behavior')) {
+  if (showSection('script lfs code javascript behavior programming')) {
+    const lang = obj.userData.scriptLang || 'lfs';
     const sec = document.createElement('div');
     sec.className = 'prop-section';
+    const quickBtns = LFS_TEMPLATES.slice(0, 4)
+      .map((t) => `<button class="chip-btn" data-ltpl="${t.id}">${t.label}</button>`)
+      .join('');
     sec.innerHTML = `
-      <div class="prop-section-title">Script (Play Mode JS)</div>
-      <textarea id="p-script" class="script-ta" placeholder="// obj, dt, time, api">${obj.userData.script || ''}</textarea>
-      <button id="p-save-script" class="chip-btn">Apply Script</button>
+      <div class="prop-section-title">
+        <span>Script (${lang === 'js' ? 'JS' : 'LFS'})</span>
+        <select id="p-script-lang" style="font-size:10px;padding:1px 4px">
+          <option value="lfs" ${lang === 'lfs' ? 'selected' : ''}>LFS</option>
+          <option value="js" ${lang === 'js' ? 'selected' : ''}>JS</option>
+        </select>
+      </div>
+      ${lang === 'lfs' ? `<div class="preset-chips">${quickBtns}</div>` : ''}
+      <textarea id="p-script" class="script-ta" spellcheck="false" placeholder="${lang === 'lfs' ? '# LFS Script\nspin 1.4\nfloat 0.3, 2.0' : '// obj, dt, time, api'}">${obj.userData.script || ''}</textarea>
+      <div id="p-script-err" class="inline-err hidden"></div>
+      <div class="preset-chips">
+        <button id="p-save-script" class="chip-btn accent-chip">Apply ${lang.toUpperCase()}</button>
+        <button id="p-open-studio" class="chip-btn">Open Script Studio</button>
+      </div>
     `;
     body.appendChild(sec);
+
+    sec.querySelector('#p-script-lang').addEventListener('change', (e) => {
+      obj.userData.scriptLang = e.target.value;
+      renderProperties();
+      refreshExplorer();
+      refreshFilesList();
+    });
+
+    sec.querySelectorAll('[data-ltpl]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const tpl = LFS_TEMPLATES.find((x) => x.id === b.dataset.ltpl);
+        if (!tpl) return;
+        obj.userData.scriptLang = 'lfs';
+        obj.userData.script = tpl.code;
+        sec.querySelector('#p-script').value = tpl.code;
+        sec.querySelector('#p-script-err').classList.add('hidden');
+        document.getElementById('sb-script-status').textContent = 'main.lfs OK';
+        refreshExplorer();
+        refreshFilesList();
+        showToast(`Applied LFS: ${tpl.label}`);
+      });
+    });
+
     sec.querySelector('#p-save-script').addEventListener('click', () => {
       const code = sec.querySelector('#p-script').value;
-      try {
-        new Function('obj', 'dt', 'time', 'api', code);
-        obj.userData.script = code;
-        document.getElementById('sb-script-status').textContent = 'main.js OK';
-        logOutput(`Script validated on ${obj.name}.`);
-        showToast('Script applied');
-      } catch (err) {
-        document.getElementById('sb-script-status').textContent = 'script ERR';
-        logOutput(`Syntax error on ${obj.name}: ${err.message}`);
-        showToast(err.message);
+      const curLang = obj.userData.scriptLang || 'lfs';
+      const errEl = sec.querySelector('#p-script-err');
+      const res = validateScriptCode(code, curLang);
+      if (!res.ok) {
+        errEl.textContent = res.error;
+        errEl.classList.remove('hidden');
+        document.getElementById('sb-script-status').textContent = `${curLang.toUpperCase()} ERR`;
+        logOutput(`${curLang.toUpperCase()} error on ${obj.name}: ${res.error}`);
+        showToast('Check script error in Properties');
+        return;
       }
+      errEl.classList.add('hidden');
+      obj.userData.script = code;
+      document.getElementById('sb-script-status').textContent = 'main.lfs OK';
+      pushUndoState();
+      refreshExplorer();
+      refreshFilesList();
+      logOutput(`${curLang.toUpperCase()} script applied to ${obj.name}.`);
+      showToast(`${curLang.toUpperCase()} script applied`);
+    });
+
+    sec.querySelector('#p-open-studio').addEventListener('click', () => {
+      setWorkspaceMode('script');
     });
   }
 }
@@ -1202,7 +1489,6 @@ function populateAssetsShelf() {
   importBtn.addEventListener('click', triggerModelFilePicker);
   wrap.appendChild(importBtn);
 
-  // Reusable cards for any models imported during this session
   for (const entry of getImportedAssetsList()) {
     const btn = document.createElement('button');
     btn.className = 'asset-card imported-item';
@@ -1408,7 +1694,6 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   }
 });
 
-// Drag & Drop .GLB / .GLTF / .OBJ directly onto viewport
 const dropOverlay = document.getElementById('drop-overlay');
 let dragDepth = 0;
 
@@ -1417,9 +1702,7 @@ viewportFrame.addEventListener('dragenter', (e) => {
   dragDepth++;
   dropOverlay.classList.remove('hidden');
 });
-viewportFrame.addEventListener('dragover', (e) => {
-  e.preventDefault();
-});
+viewportFrame.addEventListener('dragover', (e) => e.preventDefault());
 viewportFrame.addEventListener('dragleave', (e) => {
   e.preventDefault();
   dragDepth = Math.max(0, dragDepth - 1);
@@ -1510,16 +1793,41 @@ document.getElementById('btn-exp-add').addEventListener('click', (e) => {
   document.getElementById('quick-add-menu').classList.toggle('hidden');
 });
 
-// Model import triggers
+// Model & LFS import triggers
 document.getElementById('menu-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-pop-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-exp-import').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-files-import').addEventListener('click', triggerModelFilePicker);
+document.getElementById('menu-import-lfs').addEventListener('click', () => {
+  closePopovers();
+  document.getElementById('lfs-import-input').click();
+});
 
 document.getElementById('model-import-input').addEventListener('change', (e) => {
-  if (e.target.files?.length) {
-    handleModelImport(e.target.files);
+  if (e.target.files?.length) handleModelImport(e.target.files);
+  e.target.value = '';
+});
+
+document.getElementById('lfs-import-input').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const target = getScriptTargetObject();
+  if (!target) return showToast('Select a 3D node first');
+  const code = await f.text();
+  const res = validateScriptCode(code, 'lfs');
+  target.userData.scriptLang = 'lfs';
+  target.userData.script = code;
+  selectNode(target);
+  setWorkspaceMode('script');
+  if (!res.ok) {
+    const errBox = document.getElementById('sw-error');
+    errBox.textContent = res.error;
+    errBox.classList.remove('hidden');
+  } else {
+    showToast(`Imported ${f.name} onto ${target.name}`);
   }
+  refreshExplorer();
+  refreshFilesList();
   e.target.value = '';
 });
 
@@ -1543,20 +1851,7 @@ document.getElementById('btn-stop').addEventListener('click', stopPlayMode);
 document.getElementById('btn-stop-play').addEventListener('click', stopPlayMode);
 
 document.querySelectorAll('#workspace-modes button').forEach((b) => {
-  b.addEventListener('click', () => {
-    document.querySelectorAll('#workspace-modes button').forEach((x) => x.classList.toggle('active', x === b));
-    const m = b.dataset.mode;
-    if (m === 'script') {
-      document.getElementById('props-filter').value = 'script';
-      renderProperties();
-    } else if (m === 'model') {
-      document.getElementById('props-filter').value = '';
-      setDrawer('assets');
-    } else {
-      document.getElementById('props-filter').value = '';
-      renderProperties();
-    }
-  });
+  b.addEventListener('click', () => setWorkspaceMode(b.dataset.mode));
 });
 
 // Main menu items
@@ -1750,6 +2045,7 @@ window.addEventListener('keydown', (e) => {
 
 // ==================== RESIZE & BOOT ====================
 function handleResize() {
+  if (activeWorkspaceMode === 'script') return;
   const w = Math.max(1, viewportFrame.clientWidth);
   const h = Math.max(1, viewportFrame.clientHeight);
   camera.aspect = w / h;
@@ -1761,6 +2057,7 @@ function handleResize() {
 window.addEventListener('resize', handleResize);
 new ResizeObserver(handleResize).observe(viewportFrame);
 
+initScriptStudioUI();
 populateAssetsShelf();
 applyQualityLevel(2);
 buildBackyardShowcase();
@@ -1792,7 +2089,6 @@ function animate() {
     fpsAccum = 0;
   }
 
-  // Advance embedded GLTF/GLB skeletal & keyframe animations
   if (!playController.paused) {
     for (const anim of animationMixers.values()) {
       if (anim.playing) anim.mixer.update(dt);
@@ -1801,7 +2097,7 @@ function animate() {
 
   if (playController.active) {
     playController.update(dt);
-  } else {
+  } else if (activeWorkspaceMode !== 'script') {
     orbit.update();
     if (tlPlaying) {
       tlTime += dt;
@@ -1818,14 +2114,16 @@ function animate() {
     }
   }
 
-  if (bloomEnabled && shadingMode === 'rendered') {
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+  if (activeWorkspaceMode !== 'script') {
+    if (bloomEnabled && shadingMode === 'rendered') {
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
 
-  if (!playController.active) {
-    viewCube.update();
+    if (!playController.active) {
+      viewCube.update();
+    }
   }
 }
 

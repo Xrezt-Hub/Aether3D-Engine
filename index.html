@@ -74,6 +74,7 @@
       <div class="menu-sep"></div>
       <div class="menu-label">Import / Export</div>
       <button id="menu-import-model" class="menu-highlight">Import 3D Model (.glb / .gltf / .obj)</button>
+      <button id="menu-import-lfs">Import LFS Script (.lfs)</button>
       <button id="menu-save-json">Save Project (.json)</button>
       <button id="menu-load-json">Open Project (.json)</button>
       <button id="menu-export-glb">Export Scene (.glb)</button>
@@ -86,6 +87,7 @@
     </div>
     <input id="file-import-input" type="file" accept=".json" class="hidden" />
     <input id="model-import-input" type="file" accept=".glb,.gltf,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp" multiple class="hidden" />
+    <input id="lfs-import-input" type="file" accept=".lfs,.txt" class="hidden" />
 
     <!-- QUICK ADD POPOVER (ABOVE + BUTTON) -->
     <div id="quick-add-menu" class="studio-menu quick-add-popover hidden">
@@ -166,7 +168,7 @@
         </div>
       </aside>
 
-      <!-- CENTER: ROUNDED 3D VIEWPORT + OPTIONAL BOTTOM DRAWER -->
+      <!-- CENTER: ROUNDED 3D VIEWPORT + LFS SCRIPT STUDIO + OPTIONAL BOTTOM DRAWER -->
       <div id="center-column">
         <main id="viewport-frame">
           <canvas id="viewport-canvas"></canvas>
@@ -262,6 +264,49 @@
           </div>
         </main>
 
+        <!-- DEDICATED LFS SCRIPT STUDIO WORKSPACE (SCRIPT TAB) -->
+        <section id="script-workspace" class="hidden">
+          <div class="sw-header">
+            <div class="sw-left">
+              <span class="lfs-pill-tag">LFS</span>
+              <select id="sw-node-select" title="Target 3D Object"></select>
+              <div class="seg-pill sw-lang-seg">
+                <button id="sw-lang-lfs" class="active" data-lang="lfs">LFS</button>
+                <button id="sw-lang-js" data-lang="js">JS</button>
+              </div>
+            </div>
+            <div class="sw-actions">
+              <button id="sw-export-lfs" class="pill-btn sm-btn" title="Download .lfs file">Export .lfs</button>
+              <button id="sw-clear" class="pill-btn sm-btn">Clear</button>
+              <button id="sw-apply" class="pill-btn sm-btn sw-primary-btn">Validate & Save</button>
+              <button id="sw-run" class="pill-btn sm-btn sw-run-btn">▶ Save & Play</button>
+              <button id="sw-close" class="close-btn" title="Back to 3D Viewport">×</button>
+            </div>
+          </div>
+
+          <div class="sw-templates-bar">
+            <span class="sw-bar-label">Templates:</span>
+            <div id="sw-templates" class="sw-templates-list"></div>
+          </div>
+
+          <div class="sw-main">
+            <div class="sw-editor-pane">
+              <textarea
+                id="sw-editor"
+                class="sw-code-input"
+                spellcheck="false"
+                placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    say &quot;Boing!&quot;&#10;end"
+              ></textarea>
+              <div id="sw-error" class="sw-error hidden"></div>
+            </div>
+
+            <aside class="sw-docs-pane">
+              <div class="sw-docs-title">LFS Quick Guide</div>
+              <div id="sw-cheatsheet" class="sw-cheatsheet"></div>
+            </aside>
+          </div>
+        </section>
+
         <!-- COLLAPSIBLE BOTTOM DRAWER (OUTPUT / ASSETS / TIMELINE) -->
         <section id="bottom-drawer" class="hidden">
           <div class="drawer-header">
@@ -317,7 +362,7 @@
         <span class="sb-sep">|</span>
         <span id="sb-nodes">0 nodes</span>
         <span class="sb-sep">|</span>
-        <span id="sb-script-status">main.js OK</span>
+        <span id="sb-script-status">main.lfs OK</span>
 
         <div class="sb-toggles">
           <button id="sb-btn-explorer" class="sb-pill active">Explorer</button>
