@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#151d30"/>
+      <stop offset="55%" stop-color="#0b0e17"/>
+      <stop offset="100%" stop-color="#05070c"/>
+    </radialGradient>
+
+    <radialGradient id="cyanGlow" cx="28%" cy="42%" r="38%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.5"/>
+      <stop offset="60%" stop-color="#6366f1" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0b0e17" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="orangeGlow" cx="72%" cy="46%" r="38%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.5"/>
+      <stop offset="60%" stop-color="#ea580c" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0b0e17" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="metalDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b4252"/>
+      <stop offset="45%" stop-color="#1e222d"/>
+      <stop offset="100%" stop-color="#11141c"/>
+    </linearGradient>
+
+    <linearGradient id="metalBevel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="32%" stop-color="#818cf8"/>
+      <stop offset="68%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+
+    <linearGradient id="crystalLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="35%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+
+    <linearGradient id="crystalMid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="48%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#fb923c"/>
+    </linearGradient>
+
+    <linearGradient id="crystalRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="45%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed Deep Obsidian Backdrop -->
+  <rect width="512" height="512" rx="44" fill="url(#bgGrad)"/>
+  <rect width="512" height="512" rx="44" fill="url(#cyanGlow)"/>
+  <rect width="512" height="512" rx="44" fill="url(#orangeGlow)"/>
+
+  <!-- Emblem Scaled & Centered Above Wordmark -->
+  <g transform="translate(56, 20) scale(0.78)">
+    <g filter="url(#softGlow)" opacity="0.95">
+      <polygon points="256,102 124,178 124,334 256,410 256,312 184,270 184,200 256,158" fill="url(#crystalLeft)"/>
+      <polygon points="256,102 388,178 388,334 256,410 256,312 328,270 328,200 256,158" fill="url(#crystalRight)"/>
+      <polygon points="256,102 256,178 178,224 124,178" fill="#7dd3fc" fill-opacity="0.65"/>
+      <polygon points="256,102 388,178 334,224 256,178" fill="#fdba74" fill-opacity="0.65"/>
+      <polygon points="124,178 178,224 178,302 124,334" fill="#38bdf8" fill-opacity="0.55"/>
+      <polygon points="388,178 388,334 334,302 334,224" fill="#f97316" fill-opacity="0.55"/>
+      <polygon points="124,334 256,312 256,410" fill="#818cf8" fill-opacity="0.6"/>
+      <polygon points="388,334 256,410 256,312" fill="#ea580c" fill-opacity="0.6"/>
+      <polygon points="256,174 200,276 256,246" fill="#bae6fd"/>
+      <polygon points="256,174 312,276 256,246" fill="#fed7aa"/>
+      <polygon points="200,276 256,310 256,246" fill="#818cf8"/>
+      <polygon points="312,276 256,246 256,310" fill="#fb923c"/>
+      <polygon points="256,214 226,268 256,284 286,268" fill="#ffffff" fill-opacity="0.32"/>
+    </g>
+
+    <g stroke="url(#metalBevel)" stroke-width="3.4" stroke-linejoin="round">
+      <polygon points="256,64 422,160 392,178 256,100 120,178 90,160" fill="url(#metalDark)"/>
+      <polygon points="90,160 120,178 120,334 256,412 256,448 90,352" fill="url(#metalDark)"/>
+      <polygon points="90,160 194,220 178,248 120,214 120,178" fill="url(#metalDark)"/>
+      <polygon points="422,160 422,352 256,448 256,412 392,334 392,178" fill="url(#metalDark)"/>
+      <polygon points="422,160 392,178 392,214 334,248 318,220" fill="url(#metalDark)"/>
+      <polygon points="240,342 272,342 272,438 256,448 240,438" fill="url(#metalDark)"/>
+    </g>
+
+    <g stroke="url(#metalBevel)" stroke-width="3.2" stroke-linejoin="round">
+      <polygon points="256,120 256,162 162,334 128,314" fill="url(#metalDark)"/>
+      <polygon points="256,120 384,314 350,334 256,162" fill="url(#metalDark)"/>
+      <polygon points="184,274 256,316 328,274 342,300 256,350 170,300" fill="url(#metalDark)"/>
+      <polygon points="256,120 274,132 256,158 238,132" fill="url(#crystalMid)"/>
+    </g>
+
+    <polyline points="92,162 256,66 420,162" fill="none" stroke="#e0f2fe" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="92" y1="162" x2="92" y2="350" stroke="#38bdf8" stroke-opacity="0.85" stroke-width="2.8" stroke-linecap="round"/>
+    <line x1="420" y1="162" x2="420" y2="350" stroke="#f97316" stroke-opacity="0.85" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+
+  <!-- Bold Geometric Wordmark -->
+  <text
+    x="256"
+    y="446"
+    text-anchor="middle"
+    fill="url(#textGrad)"
+    font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    font-size="54"
+    font-weight="900"
+    letter-spacing="5"
+  >AETHER3D</text>
+</svg>

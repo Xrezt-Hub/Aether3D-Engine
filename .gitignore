@@ -2,6 +2,13 @@ node_modules/
 dist/
 android/
 ios/
+assets/icon-only.png
+assets/icon-foreground.png
+assets/icon-background.png
+assets/splash.png
+assets/splash-dark.png
+public/icon-512.png
+public/apple-touch-icon.png
 .DS_Store
 *.log
 *.apk

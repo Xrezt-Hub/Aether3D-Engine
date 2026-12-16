@@ -6,10 +6,11 @@
   "description": "Aether3D Engine — Blender-inspired High-Graphics 3D Game Engine & Creation Studio for Android, iOS, and Web",
   "scripts": {
     "dev": "vite --host",
-    "build": "vite build",
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "npm run icons && vite build",
     "preview": "vite preview --host",
-    "setup:android": "npm run build && (test -d android || npx cap add android) && node scripts/configure-native.mjs android && npx cap sync android",
-    "setup:ios": "npm run build && (test -d ios || npx cap add ios --packagemanager SPM) && node scripts/configure-native.mjs ios && npx cap sync ios"
+    "setup:android": "npm run build && (test -d android || npx cap add android) && npx capacitor-assets generate --android --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13' && node scripts/configure-native.mjs android && npx cap sync android",
+    "setup:ios": "npm run build && (test -d ios || npx cap add ios --packagemanager SPM) && npx capacitor-assets generate --ios --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13' && node scripts/configure-native.mjs ios && npx cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
@@ -20,7 +21,9 @@
     "three": "0.160.1"
   },
   "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
     "@capacitor/cli": "^7.0.0",
+    "sharp": "^0.33.5",
     "vite": "^6.0.0"
   }
 }

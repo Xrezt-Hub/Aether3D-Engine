@@ -19,14 +19,15 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies & build web bundle
+      - name: Install dependencies, generate icons & build web bundle
         run: |
           npm install
           npm run build
 
-      - name: Generate & configure iOS native project (SPM)
+      - name: Generate & configure iOS native project (SPM) with Aether3D icons
         run: |
           npx cap add ios --packagemanager SPM
+          npx capacitor-assets generate --ios --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13'
           node scripts/configure-native.mjs ios
           npx cap sync ios
 

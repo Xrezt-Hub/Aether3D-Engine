@@ -25,14 +25,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install dependencies & build web bundle
+      - name: Install dependencies, generate icons & build web bundle
         run: |
           npm install
           npm run build
 
-      - name: Generate & configure Android native project
+      - name: Generate & configure Android native project with Aether3D icons
         run: |
           npx cap add android
+          npx capacitor-assets generate --android --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13'
           node scripts/configure-native.mjs android
           npx cap sync android
 

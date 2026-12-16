@@ -1,26 +1,118 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#111626"/>
-      <stop offset="100%" stop-color="#07090f"/>
+    <radialGradient id="bgGrad" cx="50%" cy="48%" r="62%">
+      <stop offset="0%" stop-color="#151d30"/>
+      <stop offset="55%" stop-color="#0b0e17"/>
+      <stop offset="100%" stop-color="#05070c"/>
+    </radialGradient>
+
+    <radialGradient id="cyanGlow" cx="28%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.55"/>
+      <stop offset="60%" stop-color="#6366f1" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0b0e17" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="orangeGlow" cx="72%" cy="54%" r="42%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.55"/>
+      <stop offset="60%" stop-color="#ea580c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#0b0e17" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="metalDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b4252"/>
+      <stop offset="45%" stop-color="#1e222d"/>
+      <stop offset="100%" stop-color="#11141c"/>
     </linearGradient>
-    <linearGradient id="cubeTop" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8"/>
+
+    <linearGradient id="metalBevel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="32%" stop-color="#818cf8"/>
+      <stop offset="68%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+
+    <linearGradient id="crystalLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="35%" stop-color="#38bdf8"/>
       <stop offset="100%" stop-color="#6366f1"/>
     </linearGradient>
-    <linearGradient id="cubeLeft" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#f97316"/>
-      <stop offset="100%" stop-color="#ec4899"/>
+
+    <linearGradient id="crystalMid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="48%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#fb923c"/>
     </linearGradient>
-    <linearGradient id="cubeRight" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#3b82f6"/>
+
+    <linearGradient id="crystalRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="45%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
     </linearGradient>
+
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="190" fill="none" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="6"/>
-  <polygon points="256,102 390,178 256,254 122,178" fill="url(#cubeTop)"/>
-  <polygon points="122,178 256,254 256,408 122,332" fill="url(#cubeLeft)"/>
-  <polygon points="390,178 256,254 256,408 390,332" fill="url(#cubeRight)"/>
-  <polygon points="256,144 344,194 256,244 168,194" fill="#ffffff" fill-opacity="0.18"/>
+
+  <!-- Deep Obsidian Backdrop -->
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)"/>
+  <rect width="512" height="512" rx="108" fill="url(#cyanGlow)"/>
+  <rect width="512" height="512" rx="108" fill="url(#orangeGlow)"/>
+
+  <!-- Faceted Crystal Core (Behind Metal Frame) -->
+  <g filter="url(#softGlow)" opacity="0.95">
+    <!-- Left Cyan/Indigo Crystal Channel -->
+    <polygon points="256,102 124,178 124,334 256,410 256,312 184,270 184,200 256,158" fill="url(#crystalLeft)"/>
+    <!-- Right Amber/Orange Crystal Channel -->
+    <polygon points="256,102 388,178 388,334 256,410 256,312 328,270 328,200 256,158" fill="url(#crystalRight)"/>
+    <!-- Center Faceted Crystal Shards -->
+    <polygon points="256,102 256,178 178,224 124,178" fill="#7dd3fc" fill-opacity="0.65"/>
+    <polygon points="256,102 388,178 334,224 256,178" fill="#fdba74" fill-opacity="0.65"/>
+    <polygon points="124,178 178,224 178,302 124,334" fill="#38bdf8" fill-opacity="0.55"/>
+    <polygon points="388,178 388,334 334,302 334,224" fill="#f97316" fill-opacity="0.55"/>
+    <polygon points="124,334 256,312 256,410" fill="#818cf8" fill-opacity="0.6"/>
+    <polygon points="388,334 256,410 256,312" fill="#ea580c" fill-opacity="0.6"/>
+
+    <!-- Inner Triangular A Crystal Facets -->
+    <polygon points="256,174 200,276 256,246" fill="#bae6fd"/>
+    <polygon points="256,174 312,276 256,246" fill="#fed7aa"/>
+    <polygon points="200,276 256,310 256,246" fill="#818cf8"/>
+    <polygon points="312,276 256,246 256,310" fill="#fb923c"/>
+    <polygon points="256,214 226,268 256,284 286,268" fill="#ffffff" fill-opacity="0.32"/>
+  </g>
+
+  <!-- Sculpted Brushed Obsidian Outer Cube Frame -->
+  <g stroke="url(#metalBevel)" stroke-width="3.2" stroke-linejoin="round">
+    <!-- Top Outer Frame -->
+    <polygon points="256,64 422,160 392,178 256,100 120,178 90,160" fill="url(#metalDark)"/>
+    <!-- Left Outer Frame + Inward Cube Arm -->
+    <polygon points="90,160 120,178 120,334 256,412 256,448 90,352" fill="url(#metalDark)"/>
+    <polygon points="90,160 194,220 178,248 120,214 120,178" fill="url(#metalDark)"/>
+    <!-- Right Outer Frame + Inward Cube Arm -->
+    <polygon points="422,160 422,352 256,448 256,412 392,334 392,178" fill="url(#metalDark)"/>
+    <polygon points="422,160 392,178 392,214 334,248 318,220" fill="url(#metalDark)"/>
+    <!-- Bottom Center Vertical Pillar -->
+    <polygon points="240,342 272,342 272,438 256,448 240,438" fill="url(#metalDark)"/>
+  </g>
+
+  <!-- Interlocking 3D Brushed Metal "A" Core -->
+  <g stroke="url(#metalBevel)" stroke-width="3" stroke-linejoin="round">
+    <!-- Left Leg of A -->
+    <polygon points="256,120 256,162 162,334 128,314" fill="url(#metalDark)"/>
+    <!-- Right Leg of A -->
+    <polygon points="256,120 384,314 350,334 256,162" fill="url(#metalDark)"/>
+    <!-- Isometric Chevron Crossbar of A -->
+    <polygon points="184,274 256,316 328,274 342,300 256,350 170,300" fill="url(#metalDark)"/>
+    <!-- Apex Crystal Cap -->
+    <polygon points="256,120 274,132 256,158 238,132" fill="url(#crystalMid)"/>
+  </g>
+
+  <!-- Crisp Specular Rim Highlights -->
+  <polyline points="92,162 256,66 420,162" fill="none" stroke="#e0f2fe" stroke-opacity="0.65" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="92" y1="162" x2="92" y2="350" stroke="#38bdf8" stroke-opacity="0.85" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="420" y1="162" x2="420" y2="350" stroke="#f97316" stroke-opacity="0.85" stroke-width="2.5" stroke-linecap="round"/>
 </svg>

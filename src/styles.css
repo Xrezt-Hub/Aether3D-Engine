@@ -84,16 +84,17 @@ input, textarea, select {
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   padding: 0 6px;
   white-space: nowrap;
 }
-.brand-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: linear-gradient(135deg, var(--accent), var(--orange));
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+.brand-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
 }
 .brand-name {
   font-weight: 800;
