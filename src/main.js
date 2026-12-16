@@ -11,192 +11,221 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
 import { initNativeShell, hapticImpact } from './engine/mobileBridge.js';
 import { TEXTURE_NAMES, getProceduralTextureSet } from './engine/proceduralTextures.js';
-import { SKY_PRESETS, MATERIAL_PRESETS, createSkySystem } from './engine/scenePresets.js';
+import {
+  SKY_PRESETS,
+  MATERIAL_PRESETS,
+  createSkySystem,
+  createBackyardDeckGroup,
+  createFirePitGroup,
+  createAdirondackChairGroup
+} from './engine/scenePresets.js';
+import { ViewCubeController } from './engine/viewCube.js';
 import { PlayModeController } from './engine/playMode.js';
 
-// Initialize native Capacitor status bar / shell when on Android or iOS
 initNativeShell();
 
 const canvas = document.getElementById('viewport-canvas');
-const viewportWrap = document.getElementById('viewport-wrap');
+const viewportFrame = document.getElementById('viewport-frame');
 
-// 1. RENDERER & POST-PROCESSING
+// ==================== RENDERER & SCENE ====================
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
-  powerPreference: 'high-performance',
-  preserveDrawingBuffer: false
+  powerPreference: 'high-performance'
 });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2('#12122a', 0.0085);
+scene.fog = new THREE.FogExp2('#6b7788', 0.0042);
 
-const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 800);
-camera.position.set(13, 9.5, 16);
+const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 700);
+camera.position.set(11.5, 9.2, 13.5);
 
-// Crisp PBR environment reflections
 const pmrem = new THREE.PMREMGenerator(renderer);
-const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-scene.environment = envRT.texture;
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
 
-// Post-processing Composer (UnrealBloom + ACES Output)
 const composer = new EffectComposer(renderer);
-const renderPass = new RenderPass(scene, camera);
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.55, 0.45, 0.78);
-const outputPass = new OutputPass();
-composer.addPass(renderPass);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.2, 0.4, 0.95);
 composer.addPass(bloomPass);
-composer.addPass(outputPass);
+composer.addPass(new OutputPass());
 
-// Lighting & Sky
+// Sky & Studio Architectural Lighting
 const sky = createSkySystem();
 scene.add(sky.group);
 
-const hemiLight = new THREE.HemisphereLight('#67e8f9', '#1e1b4b', 0.75);
+const hemiLight = new THREE.HemisphereLight('#dbe6f5', '#545b66', 1.05);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight('#ff9a62', 2.6);
-sunLight.position.set(24, 28, 18);
+const sunLight = new THREE.DirectionalLight('#fff6ea', 2.85);
+sunLight.name = 'SunLight';
+sunLight.position.set(22, 34, 18);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 2;
 sunLight.shadow.camera.far = 110;
-const d = 28;
-sunLight.shadow.camera.left = -d;
-sunLight.shadow.camera.right = d;
-sunLight.shadow.camera.top = d;
-sunLight.shadow.camera.bottom = -d;
-sunLight.shadow.bias = -0.0004;
+const shadowBound = 24;
+sunLight.shadow.camera.left = -shadowBound;
+sunLight.shadow.camera.right = shadowBound;
+sunLight.shadow.camera.top = shadowBound;
+sunLight.shadow.camera.bottom = -shadowBound;
+sunLight.shadow.bias = -0.00035;
+sunLight.shadow.normalBias = 0.02;
 scene.add(sunLight);
 
-const gridHelper = new THREE.GridHelper(60, 60, 0x38bdf8, 0x1e293b);
-gridHelper.position.y = 0.005;
+const gridHelper = new THREE.GridHelper(60, 60, 0x3b4252, 0x2a303c);
+gridHelper.position.y = 0.006;
 gridHelper.material.transparent = true;
-gridHelper.material.opacity = 0.35;
+gridHelper.material.opacity = 0.22;
+gridHelper.visible = false; // Clean studio ground by default (toggleable with grid button)
 scene.add(gridHelper);
 
-// Controls
+// Controls & ViewCube
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
-orbit.dampingFactor = 0.07;
+orbit.dampingFactor = 0.075;
 orbit.maxDistance = 160;
-orbit.target.set(0, 1.8, 0);
+orbit.target.set(0.5, 1.2, 1.0);
 
 const transformControls = new TransformControls(camera, renderer.domElement);
-transformControls.setSize(0.9);
+transformControls.setSize(0.85);
 scene.add(transformControls);
 
-// Selection Highlight Outline Box
-const selectionBox = new THREE.BoxHelper(new THREE.Mesh(), 0x38bdf8);
+const viewCube = new ViewCubeController(
+  document.getElementById('viewcube-canvas'),
+  camera,
+  orbit
+);
+
+const selectionBox = new THREE.BoxHelper(new THREE.Mesh(), 0x60a5fa);
 selectionBox.visible = false;
 scene.add(selectionBox);
 
-// ENGINE STATE
+// ==================== ENGINE STATE ====================
 const sceneObjects = [];
-let selectedObject = null;
-let activeTab = 'transform';
+let selectedNode = null; // THREE.Object3D | 'environment' | 'sunlight' | null
+let selectedSet = new Set();
+let worldPresetKey = 'studioDaylight';
+let bloomEnabled = false;
 let shadingMode = 'rendered';
-let worldPresetKey = 'neonDusk';
-let bloomEnabled = true;
+const SHADING_ORDER = ['rendered', 'solid', 'wireframe', 'normals'];
+const CAM_VIEWS = ['Persp', 'Top', 'Front', 'Side'];
+let camViewIdx = 0;
+let activeTool = 'translate';
 let snapEnabled = false;
-let qualityIndex = 2; // 0: LOW, 1: MED, 2: HIGH, 3: ULTRA
+let envExpanded = true;
+let activeDrawer = null; // 'output' | 'assets' | 'timeline' | null
+let qualityIndex = 2;
+
 const QUALITY_LEVELS = [
-  { label: 'LOW', dpr: 1, bloom: false, shadows: false, shadowSize: 512 },
-  { label: 'MED', dpr: 1.25, bloom: true, shadows: true, shadowSize: 1024 },
-  { label: 'HIGH', dpr: 1.75, bloom: true, shadows: true, shadowSize: 2048 },
-  { label: 'ULTRA', dpr: 2.0, bloom: true, shadows: true, shadowSize: 2048 }
+  { label: 'Low', dpr: 1, shadows: false, shadowSize: 512 },
+  { label: 'Medium', dpr: 1.35, shadows: true, shadowSize: 1024 },
+  { label: 'High', dpr: 1.75, shadows: true, shadowSize: 2048 },
+  { label: 'Ultra', dpr: 2.0, shadows: true, shadowSize: 2048 }
 ];
 
-// Undo/Redo History
 const undoStack = [];
 const redoStack = [];
 let objectCounter = 1;
-
-// Timeline Animation State
 const TL_DURATION = 10;
 let tlTime = 0;
 let tlPlaying = false;
 
-// Override materials for shading modes
-const solidMat = new THREE.MeshStandardMaterial({ color: 0xb8c4d9, roughness: 0.55, metalness: 0.1 });
-const wireMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
+const solidMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.72, metalness: 0.05 });
+const wireMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, wireframe: true });
 const normalMat = new THREE.MeshNormalMaterial();
 
-// Toast utility
+// ==================== LOGGING & TOASTS ====================
+function logOutput(msg) {
+  const out = document.getElementById('drawer-output');
+  const now = new Date();
+  const ts = now.toTimeString().slice(0, 8);
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.innerHTML = `<span class="log-time">[${ts}]</span>${msg}`;
+  out.appendChild(line);
+  out.scrollTop = out.scrollHeight;
+}
+
 function showToast(msg) {
   const wrap = document.getElementById('toast-container');
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = msg;
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.remove(), 2200);
 }
 
-// PLAY MODE CONTROLLER
+// ==================== PLAY MODE ====================
 const playController = new PlayModeController({
   scene,
   camera,
   getObjects: () => sceneObjects,
   onToast: showToast,
-  onStop: () => setPlayMode(false)
+  onStop: () => stopPlayMode(),
+  onLog: logOutput
 });
 
 let savedEditorCam = { pos: camera.position.clone(), target: orbit.target.clone() };
 
-function setPlayMode(enable) {
-  const playBtn = document.getElementById('btn-play');
-  const playHud = document.getElementById('play-hud');
-  const gizmoBar = document.getElementById('gizmo-toolbar');
-
-  if (enable) {
-    savedEditorCam.pos.copy(camera.position);
-    savedEditorCam.target.copy(orbit.target);
-    selectObject(null);
-    orbit.enabled = false;
-    transformControls.visible = false;
-    gridHelper.visible = false;
-    gizmoBar.classList.add('hidden');
-    playHud.classList.remove('hidden');
-    playBtn.classList.add('playing');
-    playBtn.textContent = '■ STOP';
-
-    // Hide panels on mobile/desktop during play
-    document.getElementById('outliner-panel').classList.add('closed');
-    document.getElementById('inspector-panel').classList.add('closed');
-    document.getElementById('timeline-panel').classList.add('collapsed');
-
-    playController.start();
-  } else {
-    playController.stop();
-    orbit.enabled = true;
-    transformControls.visible = true;
-    gridHelper.visible = true;
-    gizmoBar.classList.remove('hidden');
-    playHud.classList.add('hidden');
-    playBtn.classList.remove('playing');
-    playBtn.textContent = '▶ PLAY';
-
-    camera.position.copy(savedEditorCam.pos);
-    orbit.target.copy(savedEditorCam.target);
-    orbit.update();
-
-    if (window.innerWidth > 920) {
-      document.getElementById('outliner-panel').classList.remove('closed');
-      document.getElementById('inspector-panel').classList.remove('closed');
+function startPlayMode() {
+  if (playController.active) {
+    if (playController.paused) {
+      playController.setPaused(false);
+      document.getElementById('btn-pause').classList.remove('active');
+      document.getElementById('btn-play').classList.add('active');
     }
-    refreshOutliner();
-    renderInspector();
+    return;
   }
+  savedEditorCam.pos.copy(camera.position);
+  savedEditorCam.target.copy(orbit.target);
+  selectNode(null);
+  orbit.enabled = false;
+  transformControls.visible = false;
+  document.getElementById('left-gizmo-pill').classList.add('hidden');
+  document.getElementById('top-right-pill').classList.add('hidden');
+  document.getElementById('bottom-action-pill').classList.add('hidden');
+  document.getElementById('viewcube-wrap').classList.add('hidden');
+  document.getElementById('play-hud').classList.remove('hidden');
+  document.getElementById('btn-play').classList.add('active');
+  playController.start();
 }
 
-// APPLY WORLD PRESET
+function pausePlayMode() {
+  if (!playController.active) return;
+  const next = !playController.paused;
+  playController.setPaused(next);
+  document.getElementById('btn-pause').classList.toggle('active', next);
+  document.getElementById('btn-play').classList.toggle('active', !next);
+}
+
+function stopPlayMode() {
+  if (!playController.active) return;
+  playController.stop();
+  orbit.enabled = true;
+  transformControls.visible = true;
+  document.getElementById('left-gizmo-pill').classList.remove('hidden');
+  document.getElementById('top-right-pill').classList.remove('hidden');
+  document.getElementById('bottom-action-pill').classList.remove('hidden');
+  document.getElementById('viewcube-wrap').classList.remove('hidden');
+  document.getElementById('play-hud').classList.add('hidden');
+  document.getElementById('btn-play').classList.remove('active');
+  document.getElementById('btn-pause').classList.remove('active');
+  camera.position.copy(savedEditorCam.pos);
+  orbit.target.copy(savedEditorCam.target);
+  orbit.update();
+  refreshExplorer();
+  renderProperties();
+}
+
+// ==================== WORLD & QUALITY ====================
 function applyWorldPreset(key) {
-  const p = SKY_PRESETS[key] || SKY_PRESETS.neonDusk;
+  const p = SKY_PRESETS[key] || SKY_PRESETS.studioDaylight;
   worldPresetKey = key;
   sky.skyMat.uniforms.uZenith.value.set(p.zenith);
   sky.skyMat.uniforms.uHorizon.value.set(p.horizon);
@@ -216,15 +245,16 @@ function applyWorldPreset(key) {
   scene.fog.color.set(p.fogColor);
   scene.fog.density = p.fogDensity;
 
+  bloomEnabled = !!p.bloomDefault;
   bloomPass.strength = p.bloomStrength;
   bloomPass.threshold = p.bloomThreshold;
+  document.getElementById('btn-toggle-bloom').classList.toggle('active-soft', bloomEnabled);
 }
 
 function applyQualityLevel(idx) {
   qualityIndex = idx % QUALITY_LEVELS.length;
   const q = QUALITY_LEVELS[qualityIndex];
-  const dpr = Math.min(window.devicePixelRatio || 1, q.dpr);
-  renderer.setPixelRatio(dpr);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.dpr));
   renderer.shadowMap.enabled = q.shadows;
   sunLight.castShadow = q.shadows;
   if (sunLight.shadow.mapSize.x !== q.shadowSize) {
@@ -234,30 +264,37 @@ function applyQualityLevel(idx) {
       sunLight.shadow.map = null;
     }
   }
-  bloomEnabled = q.bloom;
-  document.getElementById('hud-quality-btn').textContent = q.label;
   handleResize();
+  logOutput(`Graphics quality set to ${q.label}.`);
 }
 
-// OBJECT FACTORY
+// ==================== OBJECT FACTORY ====================
 function createGeometry(kind) {
   switch (kind) {
     case 'sphere': return new THREE.SphereGeometry(0.85, 36, 24);
-    case 'cylinder': return new THREE.CylinderGeometry(0.75, 0.75, 1.6, 32);
-    case 'cone': return new THREE.ConeGeometry(0.85, 1.7, 32);
-    case 'torus': return new THREE.TorusGeometry(0.95, 0.3, 24, 56);
-    case 'torusKnot': return new THREE.TorusKnotGeometry(0.8, 0.24, 128, 24);
-    case 'capsule': return new THREE.CapsuleGeometry(0.55, 0.8, 12, 24);
-    case 'icosahedron': return new THREE.IcosahedronGeometry(0.9, 1);
-    case 'plane': return new THREE.BoxGeometry(10, 0.3, 10);
+    case 'cylinder': return new THREE.CylinderGeometry(0.75, 0.75, 1.5, 32);
+    case 'cone': return new THREE.ConeGeometry(0.8, 1.6, 32);
+    case 'torus': return new THREE.TorusGeometry(0.85, 0.25, 22, 48);
+    case 'capsule': return new THREE.CapsuleGeometry(0.5, 0.75, 12, 24);
+    case 'plane': return new THREE.BoxGeometry(28, 0.3, 28);
     case 'box':
     default:
       return new THREE.BoxGeometry(1.4, 1.4, 1.4);
   }
 }
 
-function applyMaterialProps(mesh, opts = {}) {
-  const mat = mesh.userData.originalMaterial || mesh.material;
+function setGroupMaterial(obj, mat) {
+  if (obj.isMesh) {
+    obj.material = mat;
+  } else {
+    obj.traverse((c) => {
+      if (c.isMesh) c.material = mat;
+    });
+  }
+}
+
+function applyMaterialProps(obj, opts = {}) {
+  const mat = obj.userData.originalMaterial;
   if (!mat || !mat.isMeshPhysicalMaterial) return;
 
   if (opts.color !== undefined) mat.color.set(opts.color);
@@ -269,23 +306,20 @@ function applyMaterialProps(mesh, opts = {}) {
   if (opts.transmission !== undefined) {
     mat.transmission = Number(opts.transmission);
     mat.ior = 1.45;
-    mat.thickness = 0.8;
-  }
-  if (opts.opacity !== undefined) {
-    mat.opacity = Number(opts.opacity);
-    mat.transparent = mat.opacity < 0.99 || mat.transmission > 0.01;
+    mat.thickness = 0.7;
+    mat.transparent = mat.transmission > 0.01;
   }
 
-  const texId = opts.texture !== undefined ? opts.texture : (mesh.userData.textureId || 'none');
-  const rep = opts.uvRepeat !== undefined ? Number(opts.uvRepeat) : (mesh.userData.uvRepeat || 2);
-  mesh.userData.textureId = texId;
-  mesh.userData.uvRepeat = rep;
+  const texId = opts.texture !== undefined ? opts.texture : (obj.userData.textureId || 'none');
+  const rep = opts.uvRepeat !== undefined ? Number(opts.uvRepeat) : (obj.userData.uvRepeat || 2);
+  obj.userData.textureId = texId;
+  obj.userData.uvRepeat = rep;
 
   const texSet = getProceduralTextureSet(texId, rep);
   if (texSet) {
     mat.map = texSet.map;
     mat.bumpMap = texSet.bumpMap;
-    mat.bumpScale = 0.04;
+    mat.bumpScale = 0.03;
   } else {
     mat.map = null;
     mat.bumpMap = null;
@@ -293,67 +327,54 @@ function applyMaterialProps(mesh, opts = {}) {
   mat.needsUpdate = true;
 }
 
+function applyShadingToObj(obj) {
+  if (!obj.userData.originalMaterial) return;
+  if (shadingMode === 'rendered') setGroupMaterial(obj, obj.userData.originalMaterial);
+  else if (shadingMode === 'solid') setGroupMaterial(obj, solidMat);
+  else if (shadingMode === 'wireframe') setGroupMaterial(obj, wireMat);
+  else if (shadingMode === 'normals') setGroupMaterial(obj, normalMat);
+}
+
 function addObject(kind, overrides = {}, recordUndo = true) {
   let obj;
-  let defaultName = kind.charAt(0).toUpperCase() + kind.slice(1);
   let role = overrides.role || 'static';
 
   if (kind === 'pointLight') {
-    const light = new THREE.PointLight(overrides.color || '#38bdf8', overrides.intensity ?? 18, 26, 1.6);
+    const light = new THREE.PointLight(overrides.color || '#fff6ea', overrides.intensity ?? 16, 24, 1.6);
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 16, 16),
-      new THREE.MeshBasicMaterial({ color: overrides.color || '#38bdf8' })
+      new THREE.SphereGeometry(0.18, 14, 14),
+      new THREE.MeshBasicMaterial({ color: overrides.color || '#fff6ea' })
     );
     light.add(bulb);
-    light.position.set(...(overrides.pos || [0, 4, 0]));
+    light.position.set(...(overrides.pos || [0, 3.5, 0]));
     light.name = overrides.name || `PointLight_${objectCounter++}`;
-    light.userData = {
-      kind: 'pointLight',
-      role: 'static',
-      keyframes: overrides.keyframes || [],
-      script: overrides.script || ''
-    };
+    light.userData = { kind: 'pointLight', role: 'static', keyframes: [], script: '' };
     obj = light;
   } else {
-    let geomKind = kind;
     const matOpts = {
-      color: '#cbd5e1',
-      metalness: 0.25,
-      roughness: 0.35,
-      clearcoat: 0.25,
+      color: '#9ca3af',
+      metalness: 0.06,
+      roughness: 0.76,
+      clearcoat: 0.0,
       emissive: '#000000',
       emissiveIntensity: 0,
       transmission: 0,
-      opacity: 1,
       texture: 'none',
       uvRepeat: 2
     };
 
     if (kind === 'jumppad') {
-      geomKind = 'cylinder';
-      defaultName = 'JumpPad';
       role = 'jumppad';
-      Object.assign(matOpts, { color: '#0ea5e9', emissive: '#22d3ee', emissiveIntensity: 2.2, metalness: 0.5, roughness: 0.2 });
+      Object.assign(matOpts, { color: '#3b82f6', emissive: '#2563eb', emissiveIntensity: 0.9, roughness: 0.25 });
     } else if (kind === 'coin') {
-      geomKind = 'torus';
-      defaultName = 'Coin';
       role = 'coin';
-      Object.assign(matOpts, { color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 1.5, metalness: 0.95, roughness: 0.14 });
+      Object.assign(matOpts, { color: '#eab308', metalness: 0.92, roughness: 0.18 });
     } else if (kind === 'movingPlatform') {
-      geomKind = 'box';
-      defaultName = 'MovingPlatform';
       role = 'moving';
-      Object.assign(matOpts, { color: '#6366f1', emissive: '#4f46e5', emissiveIntensity: 0.5, metalness: 0.4, roughness: 0.3, texture: 'hex', uvRepeat: 2 });
+      Object.assign(matOpts, { color: '#64748b', metalness: 0.3, roughness: 0.45 });
     } else if (kind === 'crate') {
-      geomKind = 'box';
-      defaultName = 'Crate';
       role = 'dynamic';
-      Object.assign(matOpts, { color: '#d97706', metalness: 0.1, roughness: 0.65, texture: 'wood', uvRepeat: 1 });
-    } else if (kind === 'hazard') {
-      geomKind = 'box';
-      defaultName = 'Hazard';
-      role = 'hazard';
-      Object.assign(matOpts, { color: '#991b1b', emissive: '#ef4444', emissiveIntensity: 2.4, roughness: 0.4 });
+      Object.assign(matOpts, { color: '#a07958', roughness: 0.75, texture: 'wood', uvRepeat: 1 });
     }
 
     Object.assign(matOpts, overrides.material || {});
@@ -363,32 +384,42 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       roughness: matOpts.roughness,
       clearcoat: matOpts.clearcoat,
       emissive: matOpts.emissive,
-      emissiveIntensity: matOpts.emissiveIntensity,
-      envMapIntensity: 1.15
+      emissiveIntensity: matOpts.emissiveIntensity
     });
 
-    const mesh = new THREE.Mesh(createGeometry(geomKind), mat);
-    mesh.castShadow = overrides.castShadow !== false;
-    mesh.receiveShadow = overrides.receiveShadow !== false;
-    mesh.name = overrides.name || `${defaultName}_${objectCounter++}`;
+    if (kind === 'deck') {
+      obj = createBackyardDeckGroup(mat);
+      obj.name = overrides.name || `american_backyard_deck`;
+    } else if (kind === 'firepit') {
+      obj = createFirePitGroup(mat);
+      obj.name = overrides.name || `stone_fire_pit`;
+    } else if (kind === 'chair') {
+      obj = createAdirondackChairGroup(mat);
+      obj.name = overrides.name || `adirondack_chair_${objectCounter++}`;
+    } else {
+      const geomKind = kind === 'jumppad' ? 'cylinder' : kind === 'coin' ? 'torus' : (kind === 'movingPlatform' || kind === 'crate') ? 'box' : kind;
+      const mesh = new THREE.Mesh(createGeometry(geomKind), mat);
+      mesh.castShadow = overrides.castShadow !== false;
+      mesh.receiveShadow = overrides.receiveShadow !== false;
+      mesh.name = overrides.name || `${kind.charAt(0).toUpperCase() + kind.slice(1)}_${objectCounter++}`;
+      if (kind === 'jumppad') mesh.scale.set(1.3, 0.18, 1.3);
+      else if (kind === 'coin') mesh.scale.set(0.45, 0.45, 0.45);
+      else if (kind === 'movingPlatform') mesh.scale.set(2.2, 0.24, 1.6);
+      obj = mesh;
+    }
 
-    if (kind === 'jumppad') mesh.scale.set(1.5, 0.2, 1.5);
-    else if (kind === 'coin') mesh.scale.set(0.55, 0.55, 0.55);
-    else if (kind === 'movingPlatform') mesh.scale.set(2.4, 0.28, 1.8);
+    if (overrides.scale) obj.scale.set(...overrides.scale);
+    if (overrides.pos) obj.position.set(...overrides.pos);
+    else obj.position.set(0, kind === 'plane' ? -0.15 : (kind === 'deck' || kind === 'firepit' || kind === 'chair' ? 0 : 0.75), 0);
+    if (overrides.rot) obj.rotation.set(...overrides.rot);
 
-    if (overrides.scale) mesh.scale.set(...overrides.scale);
-    if (overrides.pos) mesh.position.set(...overrides.pos);
-    else mesh.position.set(0, kind === 'plane' ? 0 : 1.5, 0);
-    if (overrides.rot) mesh.rotation.set(...overrides.rot);
-
-    mesh.userData = {
+    obj.userData = {
       kind,
-      geomKind,
       role,
       originalMaterial: mat,
       textureId: matOpts.texture,
       uvRepeat: matOpts.uvRepeat,
-      jumpForce: overrides.jumpForce ?? 18.5,
+      jumpForce: overrides.jumpForce ?? 17.5,
       moveAxis: overrides.moveAxis || 'x',
       moveDistance: overrides.moveDistance ?? 4,
       moveSpeed: overrides.moveSpeed ?? 1.4,
@@ -396,80 +427,152 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       keyframes: overrides.keyframes || [],
       script: overrides.script || ''
     };
-    applyMaterialProps(mesh, matOpts);
-    applyShadingToMesh(mesh);
-    obj = mesh;
+    applyMaterialProps(obj, matOpts);
+    applyShadingToObj(obj);
   }
 
   scene.add(obj);
   sceneObjects.push(obj);
-
   if (recordUndo) pushUndoState();
-  refreshOutliner();
+  refreshExplorer();
+  updateStatusBar();
   return obj;
 }
 
-function applyShadingToMesh(obj) {
-  if (!obj.isMesh || !obj.userData.originalMaterial) return;
-  if (shadingMode === 'rendered') obj.material = obj.userData.originalMaterial;
-  else if (shadingMode === 'solid') obj.material = solidMat;
-  else if (shadingMode === 'wireframe') obj.material = wireMat;
-  else if (shadingMode === 'normals') obj.material = normalMat;
+// ==================== DEFAULT ARCHITECTURAL SHOWCASE SCENE ====================
+function buildBackyardShowcase() {
+  clearScene();
+  applyWorldPreset('studioDaylight');
+
+  // Matte Architectural Ground Floor
+  addObject('plane', {
+    name: 'Ground',
+    pos: [0, -0.15, 0],
+    scale: [1.6, 1, 1.6],
+    castShadow: false,
+    material: { color: '#adb3bc', metalness: 0.0, roughness: 0.94 }
+  }, false);
+
+  // Detailed Backyard Pergola Deck (matching reference silhouette & lighting!)
+  addObject('deck', {
+    name: 'american_backyard_deck',
+    pos: [-1.2, 0, -2.0],
+    rot: [0, 0.12, 0],
+    material: { color: '#9ea5af', metalness: 0.05, roughness: 0.78 }
+  }, false);
+
+  // Stone Fire Pit with Firewood
+  addObject('firepit', {
+    name: 'stone_fire_pit',
+    pos: [2.2, 0, 3.8],
+    material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 }
+  }, false);
+
+  // Two Adirondack Chairs facing the Fire Pit
+  addObject('chair', {
+    name: 'adirondack_chair_1',
+    pos: [4.2, 0, 2.2],
+    rot: [0, -0.78, 0],
+    material: { color: '#a3aab4', metalness: 0.04, roughness: 0.78 }
+  }, false);
+
+  addObject('chair', {
+    name: 'adirondack_chair_2',
+    pos: [0.4, 0, 5.6],
+    rot: [0, 2.32, 0],
+    material: { color: '#a3aab4', metalness: 0.04, roughness: 0.78 }
+  }, false);
+
+  camera.position.set(11.8, 9.4, 13.6);
+  orbit.target.set(0.6, 1.1, 0.8);
+  orbit.update();
+
+  pushUndoState();
+  selectNode(null);
+  logOutput('Loaded architectural studio scene (5 nodes).');
 }
 
-function setShadingMode(mode) {
-  shadingMode = mode;
-  for (const obj of sceneObjects) applyShadingToMesh(obj);
-  document.querySelectorAll('#shading-modes button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.shade === mode);
-  });
+function buildEmptyFloor() {
+  clearScene();
+  applyWorldPreset('studioDaylight');
+  addObject('plane', {
+    name: 'Ground',
+    pos: [0, -0.15, 0],
+    scale: [1.5, 1, 1.5],
+    castShadow: false,
+    material: { color: '#adb3bc', metalness: 0.0, roughness: 0.92 }
+  }, false);
+  addObject('box', { name: 'Cube', pos: [0, 0.7, 0] }, false);
+  pushUndoState();
+  selectNode(sceneObjects[1]);
+  logOutput('Created empty studio scene.');
 }
 
-function selectObject(obj) {
-  selectedObject = obj;
-  if (obj && !playController.active) {
-    transformControls.attach(obj);
-    if (obj.isMesh) {
-      selectionBox.setFromObject(obj);
-      selectionBox.visible = true;
+// ==================== SELECTION, UNDO/REDO, SERIALIZATION ====================
+function selectNode(node) {
+  const multi = document.getElementById('chk-multi').checked;
+  if (!node) {
+    selectedNode = null;
+    selectedSet.clear();
+  } else if (typeof node === 'string') {
+    selectedNode = node;
+    selectedSet.clear();
+  } else {
+    if (multi) {
+      if (selectedSet.has(node)) selectedSet.delete(node);
+      else selectedSet.add(node);
+      selectedNode = selectedSet.size ? Array.from(selectedSet).pop() : null;
     } else {
-      selectionBox.visible = false;
+      selectedSet.clear();
+      selectedSet.add(node);
+      selectedNode = node;
     }
+  }
+
+  if (selectedNode && typeof selectedNode !== 'string' && !playController.active) {
+    transformControls.attach(selectedNode);
+    transformControls.visible = activeTool !== 'select';
+    selectionBox.setFromObject(selectedNode);
+    selectionBox.visible = true;
   } else {
     transformControls.detach();
     selectionBox.visible = false;
   }
-  refreshOutliner();
-  renderInspector();
+
+  refreshExplorer();
+  renderProperties();
   renderTimelineMarkers();
+  updateStatusBar();
 }
 
-function deleteObject(obj) {
-  if (!obj) return;
-  if (selectedObject === obj) selectObject(null);
-  const idx = sceneObjects.indexOf(obj);
-  if (idx >= 0) sceneObjects.splice(idx, 1);
-  scene.remove(obj);
-  if (obj.geometry) obj.geometry.dispose();
-  if (obj.userData.originalMaterial) obj.userData.originalMaterial.dispose();
+function deleteSelected() {
+  const targets = selectedSet.size ? Array.from(selectedSet) : (selectedNode && typeof selectedNode !== 'string' ? [selectedNode] : []);
+  if (!targets.length) return showToast('Select a node first');
+  selectNode(null);
+  for (const obj of targets) {
+    const idx = sceneObjects.indexOf(obj);
+    if (idx >= 0) sceneObjects.splice(idx, 1);
+    scene.remove(obj);
+  }
   pushUndoState();
-  refreshOutliner();
-  renderInspector();
+  refreshExplorer();
+  renderProperties();
+  updateStatusBar();
   hapticImpact('light');
+  logOutput(`Deleted ${targets.length} node(s).`);
 }
 
 function duplicateSelected() {
-  if (!selectedObject) return;
-  const data = serializeObject(selectedObject);
-  data.name = `${data.name}_Copy`;
-  data.pos = [data.pos[0] + 1.5, data.pos[1], data.pos[2]];
+  if (!selectedNode || typeof selectedNode === 'string') return showToast('Select a 3D node to duplicate');
+  const data = serializeObject(selectedNode);
+  data.name = `${data.name}_copy`;
+  data.pos = [data.pos[0] + 1.6, data.pos[1], data.pos[2]];
   const copy = addObject(data.kind, data, true);
-  selectObject(copy);
+  selectNode(copy);
   hapticImpact('light');
-  showToast(`Duplicated ${selectedObject.name}`);
+  logOutput(`Duplicated ${copy.name}.`);
 }
 
-// SERIALIZATION & UNDO/REDO
 function serializeObject(obj) {
   const base = {
     name: obj.name,
@@ -486,7 +589,6 @@ function serializeObject(obj) {
     keyframes: JSON.parse(JSON.stringify(obj.userData.keyframes || [])),
     script: obj.userData.script || ''
   };
-
   if (obj.isPointLight) {
     base.color = `#${obj.color.getHexString()}`;
     base.intensity = obj.intensity;
@@ -500,7 +602,6 @@ function serializeObject(obj) {
       roughness: m.roughness,
       clearcoat: m.clearcoat,
       transmission: m.transmission,
-      opacity: m.opacity,
       texture: obj.userData.textureId || 'none',
       uvRepeat: obj.userData.uvRepeat || 2
     };
@@ -509,20 +610,13 @@ function serializeObject(obj) {
 }
 
 function serializeScene() {
-  return {
-    version: 1,
-    worldPreset: worldPresetKey,
-    objects: sceneObjects.map(serializeObject)
-  };
+  return { version: 2, worldPreset: worldPresetKey, objects: sceneObjects.map(serializeObject) };
 }
 
 function clearScene() {
-  selectObject(null);
+  selectNode(null);
   while (sceneObjects.length) {
-    const o = sceneObjects.pop();
-    scene.remove(o);
-    if (o.geometry) o.geometry.dispose();
-    if (o.userData.originalMaterial) o.userData.originalMaterial.dispose();
+    scene.remove(sceneObjects.pop());
   }
   objectCounter = 1;
 }
@@ -530,12 +624,11 @@ function clearScene() {
 function loadSceneData(data, recordUndo = true) {
   clearScene();
   if (data.worldPreset) applyWorldPreset(data.worldPreset);
-  for (const item of data.objects || []) {
-    addObject(item.kind, item, false);
-  }
+  for (const item of data.objects || []) addObject(item.kind, item, false);
   if (recordUndo) pushUndoState();
-  refreshOutliner();
-  renderInspector();
+  refreshExplorer();
+  renderProperties();
+  updateStatusBar();
 }
 
 function pushUndoState() {
@@ -546,8 +639,7 @@ function pushUndoState() {
 
 function undo() {
   if (undoStack.length <= 1) return showToast('Nothing to undo');
-  const curr = undoStack.pop();
-  redoStack.push(curr);
+  redoStack.push(undoStack.pop());
   loadSceneData(JSON.parse(undoStack[undoStack.length - 1]), false);
   showToast('Undo');
 }
@@ -560,532 +652,403 @@ function redo() {
   showToast('Redo');
 }
 
-// DEFAULT HIGH-GRAPHICS SHOWCASE SCENE
-function buildShowcaseScene() {
-  clearScene();
-  applyWorldPreset('neonDusk');
+// ==================== EXPLORER & FILES ====================
+const SVG_GLOBE = `<svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>`;
+const SVG_SUN = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#f59e0b"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+const SVG_CUBE = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#60a5fa"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>`;
 
-  // Main Ground Island
-  addObject('box', {
-    name: 'StudioFloor',
-    pos: [0, -0.4, 0],
-    scale: [16, 0.6, 16],
-    material: { color: '#334155', metalness: 0.35, roughness: 0.32, clearcoat: 0.4, texture: 'grid', uvRepeat: 6 }
-  }, false);
+function refreshExplorer() {
+  const tree = document.getElementById('explorer-tree');
+  const q = (document.getElementById('explorer-search').value || '').toLowerCase();
+  tree.innerHTML = '';
 
-  // Center Reflective Podium
-  addObject('cylinder', {
-    name: 'CenterPodium',
-    pos: [0, 0.22, 0],
-    scale: [4.2, 0.25, 4.2],
-    material: { color: '#e2e8f0', metalness: 0.8, roughness: 0.18, clearcoat: 0.9, texture: 'marble', uvRepeat: 2 }
-  }, false);
-
-  // Hero Sculpted Torus Knot (Chrome + Animated)
-  addObject('torusKnot', {
-    name: 'AetherCore',
-    pos: [0, 3.0, 0],
-    scale: [1.15, 1.15, 1.15],
-    spinSpeed: 0.8,
-    material: { color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.75, metalness: 0.95, roughness: 0.08, clearcoat: 1.0 },
-    keyframes: [
-      { time: 0, pos: [0, 2.7, 0], rot: [0, 0, 0], scale: [1.15, 1.15, 1.15] },
-      { time: 5, pos: [0, 3.6, 0], rot: [0, Math.PI, 0], scale: [1.22, 1.22, 1.22] },
-      { time: 10, pos: [0, 2.7, 0], rot: [0, Math.PI * 2, 0], scale: [1.15, 1.15, 1.15] }
-    ]
-  }, false);
-
-  // Glowing Neon Portal Ring
-  addObject('torus', {
-    name: 'NeonRing',
-    pos: [0, 3.0, -5.5],
-    scale: [2.8, 2.8, 1.2],
-    spinSpeed: 0.3,
-    material: { color: '#f472b6', emissive: '#ec4899', emissiveIntensity: 2.6, metalness: 0.2, roughness: 0.2 }
-  }, false);
-
-  // Glass Monolith
-  addObject('box', {
-    name: 'CrystalMonolith',
-    pos: [-6.2, 2.3, -2.5],
-    scale: [1.2, 3.4, 1.2],
-    material: { color: '#bae6fd', metalness: 0.05, roughness: 0.05, clearcoat: 1.0, transmission: 0.92 }
-  }, false);
-
-  // Gold Metallic Sphere
-  addObject('sphere', {
-    name: 'GoldOrb',
-    pos: [6.0, 1.4, -2.0],
-    scale: [1.3, 1.3, 1.3],
-    material: { color: '#fbbf24', metalness: 1.0, roughness: 0.12, clearcoat: 0.6 }
-  }, false);
-
-  // Jump Pad + Elevated Sky Platform
-  addObject('jumppad', {
-    name: 'CyberJumpPad',
-    pos: [-5.5, 0.16, 4.2]
-  }, false);
-
-  addObject('box', {
-    name: 'UpperDeck',
-    pos: [-5.5, 5.2, -3.5],
-    scale: [4.5, 0.35, 4.5],
-    material: { color: '#1e293b', metalness: 0.5, roughness: 0.25, texture: 'hex', uvRepeat: 3 }
-  }, false);
-
-  // Moving Sky Bridge
-  addObject('movingPlatform', {
-    name: 'SkyBridge',
-    pos: [1.5, 5.2, -3.5],
-    moveAxis: 'x',
-    moveDistance: 3.2,
-    moveSpeed: 1.35
-  }, false);
-
-  // Pushable Crates
-  addObject('crate', { name: 'CargoCrate_A', pos: [4.8, 0.72, 4.0] }, false);
-  addObject('crate', { name: 'CargoCrate_B', pos: [6.4, 0.72, 3.6] }, false);
-
-  // Collectible Coins
-  addObject('coin', { name: 'Coin_1', pos: [-5.5, 6.4, -3.5] }, false);
-  addObject('coin', { name: 'Coin_2', pos: [1.5, 6.5, -3.5] }, false);
-  addObject('coin', { name: 'Coin_3', pos: [0, 1.5, -5.5] }, false);
-  addObject('coin', { name: 'Coin_4', pos: [6.0, 3.1, -2.0] }, false);
-
-  // Accent Neon Point Lights
-  addObject('pointLight', { name: 'CyanKeyLight', pos: [-4, 5.5, 3], color: '#38bdf8', intensity: 28 }, false);
-  addObject('pointLight', { name: 'MagentaRimLight', pos: [4, 5.0, -5], color: '#ec4899', intensity: 28 }, false);
-
-  pushUndoState();
-  selectObject(sceneObjects[2]); // Select AetherCore
-}
-
-function buildEmptyBaseplate() {
-  clearScene();
-  applyWorldPreset('alpineStudio');
-  addObject('box', {
-    name: 'Baseplate',
-    pos: [0, -0.3, 0],
-    scale: [24, 0.5, 24],
-    material: { color: '#475569', metalness: 0.15, roughness: 0.55, texture: 'grid', uvRepeat: 10 }
-  }, false);
-  pushUndoState();
-  selectObject(sceneObjects[0]);
-}
-
-// OUTLINER UI
-function refreshOutliner() {
-  const list = document.getElementById('outliner-list');
-  const query = (document.getElementById('outliner-search').value || '').toLowerCase();
-  document.getElementById('obj-count').textContent = String(sceneObjects.length);
-  list.innerHTML = '';
-
-  const iconFor = (o) => {
-    if (o.isPointLight) return '💡';
-    const r = o.userData.role;
-    if (r === 'coin') return '★';
-    if (r === 'jumppad') return '⚡';
-    if (r === 'moving') return '⇄';
-    if (r === 'hazard') return '🔥';
-    if (r === 'dynamic') return '📦';
-    return '◆';
-  };
-
-  for (const obj of sceneObjects) {
-    if (query && !obj.name.toLowerCase().includes(query)) continue;
-    const row = document.createElement('div');
-    row.className = `outliner-item${selectedObject === obj ? ' selected' : ''}`;
-    row.innerHTML = `
-      <div class="outliner-left">
-        <span>${iconFor(obj)}</span>
-        <span class="outliner-name">${obj.name}</span>
-      </div>
-      <div class="outliner-actions">
-        <button class="mini-btn" data-act="vis" title="Toggle Visibility">${obj.visible ? '👁' : '🚫'}</button>
-        <button class="mini-btn" data-act="del" title="Delete">✕</button>
+  // Environment Root
+  if (!q || 'environment'.includes(q) || 'sunlight'.includes(q)) {
+    const envRow = document.createElement('div');
+    envRow.className = `tree-row${selectedNode === 'environment' ? ' selected' : ''}`;
+    envRow.innerHTML = `
+      <div class="tree-left">
+        <span style="opacity:0.6;font-size:10px">${envExpanded ? '▾' : '▸'}</span>
+        ${SVG_GLOBE}
+        <span class="tree-name">Environment</span>
       </div>
     `;
+    envRow.addEventListener('click', () => {
+      if (selectedNode === 'environment') envExpanded = !envExpanded;
+      selectNode('environment');
+    });
+    tree.appendChild(envRow);
+
+    if (envExpanded) {
+      const sunRow = document.createElement('div');
+      sunRow.className = `tree-row child${selectedNode === 'sunlight' ? ' selected' : ''}`;
+      sunRow.innerHTML = `<div class="tree-left">${SVG_SUN}<span class="tree-name">SunLight</span></div>`;
+      sunRow.addEventListener('click', () => selectNode('sunlight'));
+      tree.appendChild(sunRow);
+    }
+  }
+
+  // Scene 3D Nodes
+  for (const obj of sceneObjects) {
+    if (q && !obj.name.toLowerCase().includes(q)) continue;
+    const row = document.createElement('div');
+    const isSel = selectedSet.has(obj) || selectedNode === obj;
+    row.className = `tree-row child${isSel ? ' selected' : ''}`;
+    row.innerHTML = `
+      <div class="tree-left">
+        ${obj.isPointLight ? SVG_SUN : SVG_CUBE}
+        <span class="tree-name">${obj.name}</span>
+      </div>
+      <button class="tree-vis" title="Toggle Visibility">${obj.visible ? '●' : '○'}</button>
+    `;
     row.addEventListener('click', (e) => {
-      const act = e.target.dataset?.act;
-      if (act === 'vis') {
+      if (e.target.classList.contains('tree-vis')) {
         obj.visible = !obj.visible;
-        refreshOutliner();
-      } else if (act === 'del') {
-        deleteObject(obj);
+        refreshExplorer();
       } else {
-        selectObject(obj);
-        hapticImpact('light');
+        selectNode(obj);
       }
+    });
+    tree.appendChild(row);
+  }
+}
+
+function refreshFilesList() {
+  const list = document.getElementById('files-list');
+  const files = [
+    { name: 'main.js', note: 'OK' },
+    { name: 'scene.json', note: `${sceneObjects.length} nodes` },
+    { name: 'lighting.env', note: SKY_PRESETS[worldPresetKey].name },
+    { name: 'export.glb', note: 'GLTF 2.0' }
+  ];
+  list.innerHTML = '';
+  for (const f of files) {
+    const row = document.createElement('div');
+    row.className = 'tree-row';
+    row.innerHTML = `
+      <div class="tree-left">
+        <svg class="ic sm" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
+        <span class="tree-name">${f.name}</span>
+      </div>
+      <span style="font-size:10px;color:var(--dim)">${f.note}</span>
+    `;
+    row.addEventListener('click', () => {
+      if (f.name === 'scene.json') saveSceneJSON();
+      else if (f.name === 'export.glb') exportGLB();
+      else if (f.name === 'lighting.env') selectNode('environment');
+      else showToast('Select a node to edit its script in Properties');
     });
     list.appendChild(row);
   }
 }
 
-// INSPECTOR UI
-function renderInspector() {
-  const body = document.getElementById('inspector-body');
+// ==================== PROPERTIES INSPECTOR ====================
+function renderProperties() {
+  const body = document.getElementById('props-body');
+  const filter = (document.getElementById('props-filter').value || '').toLowerCase();
   body.innerHTML = '';
 
-  if (activeTab === 'world') {
-    const presetOptions = Object.entries(SKY_PRESETS)
+  const showSection = (keywords) => !filter || keywords.includes(filter);
+
+  if (!selectedNode) {
+    body.innerHTML = `<div class="empty-hint">Select a node in Explorer.</div>`;
+    return;
+  }
+
+  if (selectedNode === 'environment') {
+    const presetOpts = Object.entries(SKY_PRESETS)
       .map(([k, v]) => `<option value="${k}" ${k === worldPresetKey ? 'selected' : ''}>${v.name}</option>`)
       .join('');
-
     body.innerHTML = `
-      <div class="prop-card">
-        <div class="prop-title">Sky & Environment</div>
-        <div class="field-col">
-          <label>Atmosphere Preset</label>
-          <select id="w-preset">${presetOptions}</select>
+      <div class="prop-section">
+        <div class="prop-section-title">Environment</div>
+        <div class="prop-col">
+          <label>Sky Preset</label>
+          <select id="p-env-preset">${presetOpts}</select>
         </div>
-        <div class="field-col">
+        <div class="prop-col">
           <label><span>Exposure</span><span>${renderer.toneMappingExposure.toFixed(2)}</span></label>
-          <input id="w-exp" type="range" min="0.4" max="2.2" step="0.05" value="${renderer.toneMappingExposure}" />
+          <input id="p-env-exp" type="range" min="0.4" max="2.0" step="0.05" value="${renderer.toneMappingExposure}" />
         </div>
-        <div class="field-col">
-          <label><span>Sun Intensity</span><span>${sunLight.intensity.toFixed(2)}</span></label>
-          <input id="w-sun" type="range" min="0" max="5" step="0.1" value="${sunLight.intensity}" />
-        </div>
-        <div class="field-col">
+        <div class="prop-col">
           <label><span>Fog Density</span><span>${scene.fog.density.toFixed(4)}</span></label>
-          <input id="w-fog" type="range" min="0" max="0.035" step="0.0005" value="${scene.fog.density}" />
+          <input id="p-env-fog" type="range" min="0" max="0.025" step="0.0005" value="${scene.fog.density}" />
         </div>
-      </div>
-
-      <div class="prop-card">
-        <div class="prop-title">Post-Processing (UnrealBloom)</div>
-        <div class="field-row">
-          <label>Enable Bloom Glow</label>
-          <input id="w-bloom-on" type="checkbox" ${bloomEnabled ? 'checked' : ''} />
+        <div class="prop-row">
+          <label>Post Bloom</label>
+          <input id="p-env-bloom" type="checkbox" ${bloomEnabled ? 'checked' : ''} />
         </div>
-        <div class="field-col">
+        <div class="prop-col">
           <label><span>Bloom Strength</span><span>${bloomPass.strength.toFixed(2)}</span></label>
-          <input id="w-bloom-str" type="range" min="0" max="2.5" step="0.05" value="${bloomPass.strength}" />
-        </div>
-        <div class="field-col">
-          <label><span>Bloom Threshold</span><span>${bloomPass.threshold.toFixed(2)}</span></label>
-          <input id="w-bloom-thr" type="range" min="0" max="1.2" step="0.02" value="${bloomPass.threshold}" />
+          <input id="p-env-bstr" type="range" min="0" max="1.2" step="0.05" value="${bloomPass.strength}" />
         </div>
       </div>
     `;
-
-    body.querySelector('#w-preset').addEventListener('change', (e) => {
+    body.querySelector('#p-env-preset').addEventListener('change', (e) => {
       applyWorldPreset(e.target.value);
-      renderInspector();
+      refreshFilesList();
+      renderProperties();
     });
-    body.querySelector('#w-exp').addEventListener('input', (e) => {
+    body.querySelector('#p-env-exp').addEventListener('input', (e) => {
       renderer.toneMappingExposure = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = renderer.toneMappingExposure.toFixed(2);
     });
-    body.querySelector('#w-sun').addEventListener('input', (e) => {
-      sunLight.intensity = Number(e.target.value);
-      e.target.previousElementSibling.lastElementChild.textContent = sunLight.intensity.toFixed(2);
-    });
-    body.querySelector('#w-fog').addEventListener('input', (e) => {
+    body.querySelector('#p-env-fog').addEventListener('input', (e) => {
       scene.fog.density = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = scene.fog.density.toFixed(4);
     });
-    body.querySelector('#w-bloom-on').addEventListener('change', (e) => {
+    body.querySelector('#p-env-bloom').addEventListener('change', (e) => {
       bloomEnabled = e.target.checked;
+      document.getElementById('btn-toggle-bloom').classList.toggle('active-soft', bloomEnabled);
     });
-    body.querySelector('#w-bloom-str').addEventListener('input', (e) => {
+    body.querySelector('#p-env-bstr').addEventListener('input', (e) => {
       bloomPass.strength = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = bloomPass.strength.toFixed(2);
     });
-    body.querySelector('#w-bloom-thr').addEventListener('input', (e) => {
-      bloomPass.threshold = Number(e.target.value);
-      e.target.previousElementSibling.lastElementChild.textContent = bloomPass.threshold.toFixed(2);
-    });
     return;
   }
 
-  if (!selectedObject) {
-    body.innerHTML = `<div class="empty-state">Tap any 3D object in the viewport or Outliner to inspect its Transform, PBR Material, Physics, or Script.</div>`;
-    return;
-  }
-
-  const obj = selectedObject;
-
-  if (activeTab === 'transform') {
-    const deg = (r) => ((r * 180) / Math.PI).toFixed(1);
+  if (selectedNode === 'sunlight') {
     body.innerHTML = `
-      <div class="prop-card">
-        <div class="prop-title">Object Identity</div>
-        <input id="inp-name" type="text" value="${obj.name}" />
-      </div>
-      <div class="prop-card">
-        <div class="prop-title">Transform</div>
-        <div class="vec3-row">
-          <label>Pos</label>
-          <input id="px" type="number" step="0.1" value="${obj.position.x.toFixed(2)}" />
-          <input id="py" type="number" step="0.1" value="${obj.position.y.toFixed(2)}" />
-          <input id="pz" type="number" step="0.1" value="${obj.position.z.toFixed(2)}" />
+      <div class="prop-section">
+        <div class="prop-section-title">SunLight (Directional)</div>
+        <div class="prop-row">
+          <label>Color</label>
+          <input id="p-sun-col" type="color" value="#${sunLight.color.getHexString()}" />
         </div>
-        <div class="vec3-row">
-          <label>Rot°</label>
-          <input id="rx" type="number" step="5" value="${deg(obj.rotation.x)}" />
-          <input id="ry" type="number" step="5" value="${deg(obj.rotation.y)}" />
-          <input id="rz" type="number" step="5" value="${deg(obj.rotation.z)}" />
+        <div class="prop-col">
+          <label><span>Intensity</span><span>${sunLight.intensity.toFixed(2)}</span></label>
+          <input id="p-sun-int" type="range" min="0" max="5" step="0.05" value="${sunLight.intensity}" />
         </div>
-        <div class="vec3-row">
-          <label>Scl</label>
-          <input id="sx" type="number" step="0.1" value="${obj.scale.x.toFixed(2)}" />
-          <input id="sy" type="number" step="0.1" value="${obj.scale.y.toFixed(2)}" />
-          <input id="sz" type="number" step="0.1" value="${obj.scale.z.toFixed(2)}" />
+        <div class="prop-col">
+          <label><span>Sun X Angle</span><span>${sunLight.position.x.toFixed(0)}</span></label>
+          <input id="p-sun-x" type="range" min="-45" max="45" step="1" value="${sunLight.position.x}" />
         </div>
-        <button id="btn-reset-xf" class="preset-btn">Reset Transform</button>
+        <div class="prop-col">
+          <label><span>Sun Height Y</span><span>${sunLight.position.y.toFixed(0)}</span></label>
+          <input id="p-sun-y" type="range" min="6" max="55" step="1" value="${sunLight.position.y}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Sun Z Angle</span><span>${sunLight.position.z.toFixed(0)}</span></label>
+          <input id="p-sun-z" type="range" min="-45" max="45" step="1" value="${sunLight.position.z}" />
+        </div>
       </div>
     `;
-
-    body.querySelector('#inp-name').addEventListener('change', (e) => {
-      obj.name = e.target.value.trim() || obj.name;
-      refreshOutliner();
+    body.querySelector('#p-sun-col').addEventListener('input', (e) => sunLight.color.set(e.target.value));
+    body.querySelector('#p-sun-int').addEventListener('input', (e) => {
+      sunLight.intensity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = sunLight.intensity.toFixed(2);
     });
-    const bindNum = (id, fn) => body.querySelector(id).addEventListener('change', (e) => {
-      fn(Number(e.target.value) || 0);
-      pushUndoState();
-    });
-    bindNum('#px', (v) => { obj.position.x = v; });
-    bindNum('#py', (v) => { obj.position.y = v; });
-    bindNum('#pz', (v) => { obj.position.z = v; });
-    bindNum('#rx', (v) => { obj.rotation.x = (v * Math.PI) / 180; });
-    bindNum('#ry', (v) => { obj.rotation.y = (v * Math.PI) / 180; });
-    bindNum('#rz', (v) => { obj.rotation.z = (v * Math.PI) / 180; });
-    bindNum('#sx', (v) => { obj.scale.x = Math.max(0.05, v); });
-    bindNum('#sy', (v) => { obj.scale.y = Math.max(0.05, v); });
-    bindNum('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
-
-    body.querySelector('#btn-reset-xf').addEventListener('click', () => {
-      obj.position.set(0, 1.5, 0);
-      obj.rotation.set(0, 0, 0);
-      obj.scale.set(1, 1, 1);
-      pushUndoState();
-      renderInspector();
-    });
-  } else if (activeTab === 'material') {
-    if (obj.isPointLight) {
-      body.innerHTML = `
-        <div class="prop-card">
-          <div class="prop-title">Point Light Settings</div>
-          <div class="field-row">
-            <label>Light Color</label>
-            <input id="l-col" type="color" value="#${obj.color.getHexString()}" />
-          </div>
-          <div class="field-col">
-            <label><span>Intensity</span><span>${obj.intensity.toFixed(1)}</span></label>
-            <input id="l-int" type="range" min="0" max="80" step="1" value="${obj.intensity}" />
-          </div>
-        </div>
-      `;
-      body.querySelector('#l-col').addEventListener('input', (e) => {
-        obj.color.set(e.target.value);
-        if (obj.children[0]) obj.children[0].material.color.set(e.target.value);
+    const syncSunDir = () => sky.skyMat.uniforms.uSunDir.value.copy(sunLight.position).normalize();
+    for (const axis of ['x', 'y', 'z']) {
+      body.querySelector(`#p-sun-${axis}`).addEventListener('input', (e) => {
+        sunLight.position[axis] = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = sunLight.position[axis].toFixed(0);
+        syncSunDir();
       });
-      body.querySelector('#l-int').addEventListener('input', (e) => {
-        obj.intensity = Number(e.target.value);
-        e.target.previousElementSibling.lastElementChild.textContent = obj.intensity.toFixed(1);
-      });
-      return;
     }
+    return;
+  }
 
-    const m = obj.userData.originalMaterial;
-    const texOptions = TEXTURE_NAMES.map(
-      (t) => `<option value="${t.id}" ${t.id === (obj.userData.textureId || 'none') ? 'selected' : ''}>${t.label}</option>`
-    ).join('');
-    const presetButtons = MATERIAL_PRESETS.map(
-      (p) => `<button class="preset-btn" data-mp="${p.id}">${p.label}</button>`
-    ).join('');
+  const obj = selectedNode;
+  const deg = (r) => ((r * 180) / Math.PI).toFixed(1);
 
-    body.innerHTML = `
-      <div class="prop-card">
-        <div class="prop-title">Quick PBR Presets</div>
-        <div class="preset-grid">${presetButtons}</div>
+  if (showSection('name identity transform position rotation scale')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Transform</div>
+      <input id="p-name" type="text" value="${obj.name}" />
+      <div class="vec3-grid">
+        <label>Pos</label>
+        <input id="px" type="number" step="0.1" value="${obj.position.x.toFixed(2)}" />
+        <input id="py" type="number" step="0.1" value="${obj.position.y.toFixed(2)}" />
+        <input id="pz" type="number" step="0.1" value="${obj.position.z.toFixed(2)}" />
       </div>
-      <div class="prop-card">
-        <div class="prop-title">Physical Surface</div>
-        <div class="field-row">
-          <label>Base Color</label>
-          <input id="m-col" type="color" value="#${m.color.getHexString()}" />
-        </div>
-        <div class="field-row">
-          <label>Emissive Glow</label>
-          <input id="m-emi" type="color" value="#${m.emissive.getHexString()}" />
-        </div>
-        <div class="field-col">
-          <label><span>Emissive Power</span><span>${m.emissiveIntensity.toFixed(2)}</span></label>
-          <input id="m-emi-int" type="range" min="0" max="5" step="0.1" value="${m.emissiveIntensity}" />
-        </div>
-        <div class="field-col">
-          <label><span>Metalness</span><span>${m.metalness.toFixed(2)}</span></label>
-          <input id="m-met" type="range" min="0" max="1" step="0.02" value="${m.metalness}" />
-        </div>
-        <div class="field-col">
-          <label><span>Roughness</span><span>${m.roughness.toFixed(2)}</span></label>
-          <input id="m-rgh" type="range" min="0.02" max="1" step="0.02" value="${m.roughness}" />
-        </div>
-        <div class="field-col">
-          <label><span>Clearcoat</span><span>${m.clearcoat.toFixed(2)}</span></label>
-          <input id="m-cc" type="range" min="0" max="1" step="0.05" value="${m.clearcoat}" />
-        </div>
-        <div class="field-col">
-          <label><span>Transmission (Glass)</span><span>${m.transmission.toFixed(2)}</span></label>
-          <input id="m-tr" type="range" min="0" max="1" step="0.05" value="${m.transmission}" />
-        </div>
+      <div class="vec3-grid">
+        <label>Rot</label>
+        <input id="rx" type="number" step="5" value="${deg(obj.rotation.x)}" />
+        <input id="ry" type="number" step="5" value="${deg(obj.rotation.y)}" />
+        <input id="rz" type="number" step="5" value="${deg(obj.rotation.z)}" />
       </div>
-      <div class="prop-card">
-        <div class="prop-title">Procedural Texture</div>
-        <select id="m-tex">${texOptions}</select>
-        <div class="field-col">
-          <label><span>UV Tiling</span><span>${obj.userData.uvRepeat || 2}x</span></label>
-          <input id="m-rep" type="range" min="1" max="12" step="1" value="${obj.userData.uvRepeat || 2}" />
-        </div>
+      <div class="vec3-grid">
+        <label>Scl</label>
+        <input id="sx" type="number" step="0.1" value="${obj.scale.x.toFixed(2)}" />
+        <input id="sy" type="number" step="0.1" value="${obj.scale.y.toFixed(2)}" />
+        <input id="sz" type="number" step="0.1" value="${obj.scale.z.toFixed(2)}" />
       </div>
     `;
+    body.appendChild(sec);
+    sec.querySelector('#p-name').addEventListener('change', (e) => {
+      obj.name = e.target.value.trim() || obj.name;
+      refreshExplorer();
+    });
+    const bindN = (id, fn) => sec.querySelector(id).addEventListener('change', (e) => { fn(Number(e.target.value) || 0); pushUndoState(); });
+    bindN('#px', (v) => { obj.position.x = v; });
+    bindN('#py', (v) => { obj.position.y = v; });
+    bindN('#pz', (v) => { obj.position.z = v; });
+    bindN('#rx', (v) => { obj.rotation.x = (v * Math.PI) / 180; });
+    bindN('#ry', (v) => { obj.rotation.y = (v * Math.PI) / 180; });
+    bindN('#rz', (v) => { obj.rotation.z = (v * Math.PI) / 180; });
+    bindN('#sx', (v) => { obj.scale.x = Math.max(0.05, v); });
+    bindN('#sy', (v) => { obj.scale.y = Math.max(0.05, v); });
+    bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
+  }
 
-    body.querySelectorAll('[data-mp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const preset = MATERIAL_PRESETS.find((x) => x.id === btn.dataset.mp);
-        if (preset) {
-          applyMaterialProps(obj, preset);
-          pushUndoState();
-          renderInspector();
-          hapticImpact('light');
-        }
+  if (obj.userData.originalMaterial && showSection('material pbr color metalness roughness texture preset emissive glass')) {
+    const m = obj.userData.originalMaterial;
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    const texOpts = TEXTURE_NAMES.map((t) => `<option value="${t.id}" ${t.id === (obj.userData.textureId || 'none') ? 'selected' : ''}>${t.label}</option>`).join('');
+    const presetsHtml = MATERIAL_PRESETS.map((p) => `<button class="chip-btn" data-mp="${p.id}">${p.label}</button>`).join('');
+    sec.innerHTML = `
+      <div class="prop-section-title">Material (PBR)</div>
+      <div class="preset-chips">${presetsHtml}</div>
+      <div class="prop-row"><label>Color</label><input id="m-col" type="color" value="#${m.color.getHexString()}" /></div>
+      <div class="prop-row"><label>Emissive</label><input id="m-emi" type="color" value="#${m.emissive.getHexString()}" /></div>
+      <div class="prop-col"><label><span>Emissive Power</span><span>${m.emissiveIntensity.toFixed(2)}</span></label><input id="m-emii" type="range" min="0" max="4" step="0.1" value="${m.emissiveIntensity}" /></div>
+      <div class="prop-col"><label><span>Metalness</span><span>${m.metalness.toFixed(2)}</span></label><input id="m-met" type="range" min="0" max="1" step="0.02" value="${m.metalness}" /></div>
+      <div class="prop-col"><label><span>Roughness</span><span>${m.roughness.toFixed(2)}</span></label><input id="m-rgh" type="range" min="0.04" max="1" step="0.02" value="${m.roughness}" /></div>
+      <div class="prop-col"><label><span>Texture</span></label><select id="m-tex">${texOpts}</select></div>
+    `;
+    body.appendChild(sec);
+    sec.querySelectorAll('[data-mp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const preset = MATERIAL_PRESETS.find((x) => x.id === b.dataset.mp);
+        if (preset) { applyMaterialProps(obj, preset); pushUndoState(); renderProperties(); }
       });
     });
-
-    const bindMat = (sel, key, isRange = false) => {
-      body.querySelector(sel).addEventListener('input', (e) => {
+    const bindM = (sel, key, isRange = false) => {
+      sec.querySelector(sel).addEventListener('input', (e) => {
         const val = isRange ? Number(e.target.value) : e.target.value;
         applyMaterialProps(obj, { [key]: val });
-        if (isRange) {
-          e.target.previousElementSibling.lastElementChild.textContent =
-            key === 'uvRepeat' ? `${val}x` : val.toFixed(2);
-        }
+        if (isRange) e.target.previousElementSibling.lastElementChild.textContent = val.toFixed(2);
       });
     };
-    bindMat('#m-col', 'color');
-    bindMat('#m-emi', 'emissive');
-    bindMat('#m-emi-int', 'emissiveIntensity', true);
-    bindMat('#m-met', 'metalness', true);
-    bindMat('#m-rgh', 'roughness', true);
-    bindMat('#m-cc', 'clearcoat', true);
-    bindMat('#m-tr', 'transmission', true);
-    bindMat('#m-tex', 'texture');
-    bindMat('#m-rep', 'uvRepeat', true);
-  } else if (activeTab === 'physics') {
-    const role = obj.userData.role || 'static';
-    body.innerHTML = `
-      <div class="prop-card">
-        <div class="prop-title">Game Behavior</div>
-        <div class="field-col">
-          <label>Object Role</label>
-          <select id="g-role">
-            <option value="static" ${role === 'static' ? 'selected' : ''}>Static Solid</option>
-            <option value="dynamic" ${role === 'dynamic' ? 'selected' : ''}>Dynamic Pushable</option>
-            <option value="jumppad" ${role === 'jumppad' ? 'selected' : ''}>Jump Pad</option>
-            <option value="coin" ${role === 'coin' ? 'selected' : ''}>Collectible Coin</option>
-            <option value="moving" ${role === 'moving' ? 'selected' : ''}>Moving Platform</option>
-            <option value="hazard" ${role === 'hazard' ? 'selected' : ''}>Hazard (Respawn)</option>
-            <option value="trigger" ${role === 'trigger' ? 'selected' : ''}>Non-Solid Visual</option>
-          </select>
-        </div>
-        <div class="field-col">
-          <label><span>Auto Spin Speed</span><span>${(obj.userData.spinSpeed || 0).toFixed(1)}</span></label>
-          <input id="g-spin" type="range" min="-5" max="5" step="0.1" value="${obj.userData.spinSpeed || 0}" />
-        </div>
-        <div class="field-col">
-          <label><span>Jump Pad Force</span><span>${(obj.userData.jumpForce ?? 18.5).toFixed(1)}</span></label>
-          <input id="g-jump" type="range" min="8" max="32" step="0.5" value="${obj.userData.jumpForce ?? 18.5}" />
-        </div>
-        <div class="field-row">
-          <label>Move Axis</label>
-          <select id="g-axis">
-            <option value="x" ${obj.userData.moveAxis === 'x' ? 'selected' : ''}>X Axis</option>
-            <option value="y" ${obj.userData.moveAxis === 'y' ? 'selected' : ''}>Y Axis</option>
-            <option value="z" ${obj.userData.moveAxis === 'z' ? 'selected' : ''}>Z Axis</option>
-          </select>
-        </div>
-        <div class="field-col">
-          <label><span>Move Distance</span><span>${(obj.userData.moveDistance ?? 4).toFixed(1)}</span></label>
-          <input id="g-dist" type="range" min="1" max="14" step="0.5" value="${obj.userData.moveDistance ?? 4}" />
-        </div>
-        <div class="field-col">
-          <label><span>Move Speed</span><span>${(obj.userData.moveSpeed ?? 1.4).toFixed(1)}</span></label>
-          <input id="g-spd" type="range" min="0.2" max="5" step="0.1" value="${obj.userData.moveSpeed ?? 1.4}" />
-        </div>
-      </div>
-    `;
-    body.querySelector('#g-role').addEventListener('change', (e) => {
-      obj.userData.role = e.target.value;
-      refreshOutliner();
-    });
-    body.querySelector('#g-axis').addEventListener('change', (e) => {
-      obj.userData.moveAxis = e.target.value;
-    });
-    const bindRange = (id, key) => body.querySelector(id).addEventListener('input', (e) => {
-      obj.userData[key] = Number(e.target.value);
-      e.target.previousElementSibling.lastElementChild.textContent = obj.userData[key].toFixed(1);
-    });
-    bindRange('#g-spin', 'spinSpeed');
-    bindRange('#g-jump', 'jumpForce');
-    bindRange('#g-dist', 'moveDistance');
-    bindRange('#g-spd', 'moveSpeed');
-  } else if (activeTab === 'script') {
-    const snippets = {
-      bob: `// Float and rotate during Play Mode\nobj.rotation.y += dt * 1.6;\nobj.position.y += Math.sin(time * 3.0) * dt * 0.8;`,
-      pulse: `// Pulse emissive neon glow\nif (obj.material && obj.material.emissiveIntensity !== undefined) {\n  obj.material.emissiveIntensity = 1.5 + Math.sin(time * 5.0) * 1.2;\n}`,
-      orbit: `// Orbit around world center\nconst r = 6;\nobj.position.x = Math.cos(time * 1.2) * r;\nobj.position.z = Math.sin(time * 1.2) * r;`
-    };
-    body.innerHTML = `
-      <div class="prop-card">
-        <div class="prop-title">Live JS Script (runs in Play Mode)</div>
-        <div class="preset-grid">
-          <button class="preset-btn" data-sn="bob">Bob & Spin</button>
-          <button class="preset-btn" data-sn="pulse">Pulse Glow</button>
-          <button class="preset-btn" data-sn="orbit">Orbit Origin</button>
-          <button class="preset-btn" id="btn-clear-script">Clear</button>
-        </div>
-        <textarea id="script-ta" class="script-editor" placeholder="// Available: obj, dt, time, api">${obj.userData.script || ''}</textarea>
-        <button id="btn-apply-script" class="tb-btn accent-soft">Validate & Save Script</button>
-        <div id="script-err" class="script-error hidden"></div>
-      </div>
-    `;
-    const ta = body.querySelector('#script-ta');
-    const errBox = body.querySelector('#script-err');
+    bindM('#m-col', 'color');
+    bindM('#m-emi', 'emissive');
+    bindM('#m-emii', 'emissiveIntensity', true);
+    bindM('#m-met', 'metalness', true);
+    bindM('#m-rgh', 'roughness', true);
+    bindM('#m-tex', 'texture');
+  }
 
-    body.querySelectorAll('[data-sn]').forEach((b) => {
-      b.addEventListener('click', () => {
-        ta.value = snippets[b.dataset.sn];
-        obj.userData.script = ta.value;
-        showToast('Snippet loaded — hit PLAY to test!');
-      });
+  if (showSection('physics game role behavior collision spin jump')) {
+    const role = obj.userData.role || 'static';
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Physics & Game</div>
+      <div class="prop-col">
+        <label>Collider Role</label>
+        <select id="g-role">
+          <option value="static" ${role === 'static' ? 'selected' : ''}>Static Solid</option>
+          <option value="dynamic" ${role === 'dynamic' ? 'selected' : ''}>Dynamic Pushable</option>
+          <option value="jumppad" ${role === 'jumppad' ? 'selected' : ''}>Jump Pad</option>
+          <option value="coin" ${role === 'coin' ? 'selected' : ''}>Collectible Coin</option>
+          <option value="moving" ${role === 'moving' ? 'selected' : ''}>Moving Platform</option>
+          <option value="hazard" ${role === 'hazard' ? 'selected' : ''}>Hazard</option>
+          <option value="trigger" ${role === 'trigger' ? 'selected' : ''}>Non-Solid</option>
+        </select>
+      </div>
+      <div class="prop-col">
+        <label><span>Spin Speed</span><span>${(obj.userData.spinSpeed || 0).toFixed(1)}</span></label>
+        <input id="g-spin" type="range" min="-4" max="4" step="0.1" value="${obj.userData.spinSpeed || 0}" />
+      </div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#g-role').addEventListener('change', (e) => { obj.userData.role = e.target.value; });
+    sec.querySelector('#g-spin').addEventListener('input', (e) => {
+      obj.userData.spinSpeed = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = obj.userData.spinSpeed.toFixed(1);
     });
-    body.querySelector('#btn-clear-script').addEventListener('click', () => {
-      ta.value = '';
-      obj.userData.script = '';
-      errBox.classList.add('hidden');
-    });
-    body.querySelector('#btn-apply-script').addEventListener('click', () => {
+  }
+
+  if (showSection('script code javascript behavior')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Script (Play Mode JS)</div>
+      <textarea id="p-script" class="script-ta" placeholder="// obj, dt, time, api">${obj.userData.script || ''}</textarea>
+      <button id="p-save-script" class="chip-btn">Apply Script</button>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#p-save-script').addEventListener('click', () => {
+      const code = sec.querySelector('#p-script').value;
       try {
-        new Function('obj', 'dt', 'time', 'api', ta.value);
-        obj.userData.script = ta.value;
-        errBox.classList.add('hidden');
-        showToast('Script saved!');
+        new Function('obj', 'dt', 'time', 'api', code);
+        obj.userData.script = code;
+        document.getElementById('sb-script-status').textContent = 'main.js OK';
+        logOutput(`Script validated on ${obj.name}.`);
+        showToast('Script applied');
       } catch (err) {
-        errBox.textContent = err.message;
-        errBox.classList.remove('hidden');
+        document.getElementById('sb-script-status').textContent = 'script ERR';
+        logOutput(`Syntax error on ${obj.name}: ${err.message}`);
+        showToast(err.message);
       }
     });
   }
 }
 
-// TIMELINE & KEYFRAMES
+// ==================== ASSETS SHELF & TIMELINE ====================
+function populateAssetsShelf() {
+  const wrap = document.getElementById('drawer-assets');
+  const prefabs = [
+    ['deck', 'Pergola Deck'],
+    ['firepit', 'Stone Fire Pit'],
+    ['chair', 'Adirondack Chair'],
+    ['box', 'Cube'],
+    ['sphere', 'Sphere'],
+    ['cylinder', 'Cylinder'],
+    ['cone', 'Cone'],
+    ['torus', 'Torus'],
+    ['capsule', 'Capsule'],
+    ['jumppad', 'Jump Pad'],
+    ['coin', 'Coin'],
+    ['movingPlatform', 'Moving Platform'],
+    ['crate', 'Wood Crate'],
+    ['pointLight', 'Point Light']
+  ];
+  wrap.innerHTML = '';
+  for (const [kind, label] of prefabs) {
+    const btn = document.createElement('button');
+    btn.className = 'asset-card';
+    btn.textContent = `+ ${label}`;
+    btn.addEventListener('click', () => {
+      const obj = addObject(kind);
+      selectNode(obj);
+      logOutput(`Spawned ${obj.name}`);
+      hapticImpact('light');
+    });
+    wrap.appendChild(btn);
+  }
+}
+
+function setDrawer(name) {
+  const drawer = document.getElementById('bottom-drawer');
+  if (activeDrawer === name) {
+    activeDrawer = null;
+    drawer.classList.add('hidden');
+  } else {
+    activeDrawer = name;
+    drawer.classList.remove('hidden');
+    document.getElementById('drawer-title').textContent =
+      name === 'output' ? 'Output Console' : name === 'assets' ? 'Asset Library' : 'Keyframe Timeline';
+    document.getElementById('drawer-output').classList.toggle('hidden', name !== 'output');
+    document.getElementById('drawer-assets').classList.toggle('hidden', name !== 'assets');
+    document.getElementById('drawer-timeline').classList.toggle('hidden', name !== 'timeline');
+  }
+  document.getElementById('sb-btn-output').classList.toggle('active', activeDrawer === 'output');
+  document.getElementById('sb-btn-assets').classList.toggle('active', activeDrawer === 'assets');
+  document.getElementById('sb-btn-timeline').classList.toggle('active', activeDrawer === 'timeline');
+  setTimeout(handleResize, 30);
+}
+
 function renderTimelineMarkers() {
   const wrap = document.getElementById('tl-markers');
   wrap.innerHTML = '';
-  if (!selectedObject || !selectedObject.userData.keyframes) return;
-  for (const kf of selectedObject.userData.keyframes) {
+  if (!selectedNode || typeof selectedNode === 'string' || !selectedNode.userData.keyframes) return;
+  for (const kf of selectedNode.userData.keyframes) {
     const el = document.createElement('div');
     el.className = 'kf-diamond';
     el.style.left = `${(kf.time / TL_DURATION) * 100}%`;
@@ -1094,23 +1057,21 @@ function renderTimelineMarkers() {
 }
 
 function addKeyframe() {
-  if (!selectedObject) return showToast('Select an object to keyframe');
-  const kfs = selectedObject.userData.keyframes || [];
+  if (!selectedNode || typeof selectedNode === 'string') return showToast('Select a 3D node to keyframe');
+  const kfs = selectedNode.userData.keyframes || [];
   const t = Number(tlTime.toFixed(2));
   const entry = {
     time: t,
-    pos: selectedObject.position.toArray(),
-    rot: [selectedObject.rotation.x, selectedObject.rotation.y, selectedObject.rotation.z],
-    scale: selectedObject.scale.toArray()
+    pos: selectedNode.position.toArray(),
+    rot: [selectedNode.rotation.x, selectedNode.rotation.y, selectedNode.rotation.z],
+    scale: selectedNode.scale.toArray()
   };
-  const existing = kfs.findIndex((k) => Math.abs(k.time - t) < 0.08);
-  if (existing >= 0) kfs[existing] = entry;
-  else kfs.push(entry);
+  const i = kfs.findIndex((k) => Math.abs(k.time - t) < 0.08);
+  if (i >= 0) kfs[i] = entry; else kfs.push(entry);
   kfs.sort((a, b) => a.time - b.time);
-  selectedObject.userData.keyframes = kfs;
+  selectedNode.userData.keyframes = kfs;
   renderTimelineMarkers();
-  hapticImpact('light');
-  showToast(`Keyframe set @ ${t.toFixed(2)}s`);
+  showToast(`Keyframe @ ${t.toFixed(2)}s`);
 }
 
 function evaluateKeyframesAt(time) {
@@ -1135,21 +1096,21 @@ function evaluateKeyframesAt(time) {
       const b = kfs[i + 1];
       if (time >= a.time && time <= b.time) {
         const u = (time - a.time) / Math.max(0.0001, b.time - a.time);
-        const smooth = u * u * (3 - 2 * u);
+        const s = u * u * (3 - 2 * u);
         obj.position.set(
-          THREE.MathUtils.lerp(a.pos[0], b.pos[0], smooth),
-          THREE.MathUtils.lerp(a.pos[1], b.pos[1], smooth),
-          THREE.MathUtils.lerp(a.pos[2], b.pos[2], smooth)
+          THREE.MathUtils.lerp(a.pos[0], b.pos[0], s),
+          THREE.MathUtils.lerp(a.pos[1], b.pos[1], s),
+          THREE.MathUtils.lerp(a.pos[2], b.pos[2], s)
         );
         obj.rotation.set(
-          THREE.MathUtils.lerp(a.rot[0], b.rot[0], smooth),
-          THREE.MathUtils.lerp(a.rot[1], b.rot[1], smooth),
-          THREE.MathUtils.lerp(a.rot[2], b.rot[2], smooth)
+          THREE.MathUtils.lerp(a.rot[0], b.rot[0], s),
+          THREE.MathUtils.lerp(a.rot[1], b.rot[1], s),
+          THREE.MathUtils.lerp(a.rot[2], b.rot[2], s)
         );
         obj.scale.set(
-          THREE.MathUtils.lerp(a.scale[0], b.scale[0], smooth),
-          THREE.MathUtils.lerp(a.scale[1], b.scale[1], smooth),
-          THREE.MathUtils.lerp(a.scale[2], b.scale[2], smooth)
+          THREE.MathUtils.lerp(a.scale[0], b.scale[0], s),
+          THREE.MathUtils.lerp(a.scale[1], b.scale[1], s),
+          THREE.MathUtils.lerp(a.scale[2], b.scale[2], s)
         );
         break;
       }
@@ -1157,7 +1118,31 @@ function evaluateKeyframesAt(time) {
   }
 }
 
-// POINTER RAYCAST SELECTION IN VIEWPORT
+// ==================== STATUS BAR & TRIANGLE COUNT ====================
+function countSceneTriangles() {
+  let tris = 0;
+  for (const obj of sceneObjects) {
+    if (!obj.visible) continue;
+    obj.traverse((c) => {
+      if (c.isMesh && c.geometry) {
+        const g = c.geometry;
+        tris += g.index ? g.index.count / 3 : (g.attributes.position ? g.attributes.position.count / 3 : 0);
+      }
+    });
+  }
+  return Math.round(tris);
+}
+
+function updateStatusBar() {
+  const toolLabel = activeTool === 'translate' ? 'Move tool' : activeTool === 'rotate' ? 'Rotate tool' : activeTool === 'scale' ? 'Scale tool' : 'Select tool';
+  document.getElementById('sb-tool').textContent = toolLabel;
+  const selCount = selectedSet.size || (selectedNode ? 1 : 0);
+  document.getElementById('sb-selected').textContent = `${selCount} selected`;
+  document.getElementById('sb-nodes').textContent = `${sceneObjects.length + 2} nodes`;
+  document.getElementById('sb-tris').textContent = `${countSceneTriangles().toLocaleString()} tris`;
+}
+
+// ==================== RAYCAST SELECTION ====================
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downPos = { x: 0, y: 0 };
@@ -1166,7 +1151,7 @@ transformControls.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value && !playController.active;
   if (!e.value) {
     pushUndoState();
-    renderInspector();
+    renderProperties();
   }
 });
 
@@ -1188,36 +1173,15 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     let target = hits[0].object;
     while (target && !sceneObjects.includes(target)) target = target.parent;
     if (target) {
-      selectObject(target);
+      selectNode(target);
       hapticImpact('light');
     }
   } else {
-    selectObject(null);
+    selectNode(null);
   }
 });
 
-// CAMERA PRESETS & FOCUS
-function setCameraPreset(view) {
-  const t = selectedObject ? selectedObject.position.clone() : new THREE.Vector3(0, 1.5, 0);
-  orbit.target.copy(t);
-  if (view === 'top') camera.position.set(t.x, t.y + 22, t.z + 0.01);
-  else if (view === 'front') camera.position.set(t.x, t.y + 2, t.z + 18);
-  else if (view === 'side') camera.position.set(t.x + 18, t.y + 2, t.z);
-  else camera.position.set(t.x + 13, t.y + 8, t.z + 15);
-  orbit.update();
-}
-
-function focusSelected() {
-  if (!selectedObject) return setCameraPreset('persp');
-  const box = new THREE.Box3().setFromObject(selectedObject);
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3()).length() || 2;
-  orbit.target.copy(center);
-  camera.position.copy(center).add(new THREE.Vector3(size * 1.4, size * 0.9, size * 1.4));
-  orbit.update();
-}
-
-// EXPORT / SAVE / LOAD
+// ==================== SAVE / EXPORT ====================
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1227,236 +1191,305 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function saveSceneJSON() {
+  downloadBlob(new Blob([JSON.stringify(serializeScene(), null, 2)], { type: 'application/json' }), 'aether3d-project.json');
+  showToast('Saved aether3d-project.json');
+  logOutput('Project saved to aether3d-project.json.');
+}
+
 function exportGLB() {
   const exporter = new GLTFExporter();
-  const exportGroup = new THREE.Group();
+  const group = new THREE.Group();
   for (const o of sceneObjects) {
-    if (o.isMesh) {
-      const clone = o.clone();
-      clone.material = o.userData.originalMaterial;
-      exportGroup.add(clone);
-    }
+    if (!o.isLight) group.add(o.clone(true));
   }
   exporter.parse(
-    exportGroup,
+    group,
     (res) => {
       downloadBlob(new Blob([res], { type: 'model/gltf-binary' }), 'aether3d-scene.glb');
       showToast('Exported aether3d-scene.glb');
+      logOutput('Exported binary GLB mesh.');
     },
-    (err) => showToast(`GLB Export failed: ${err.message}`),
+    (err) => showToast(`Export error: ${err.message}`),
     { binary: true }
   );
 }
 
-// UI EVENT WIRING
-const closeDropdowns = () => {
-  document.getElementById('add-dropdown').classList.add('hidden');
-  document.getElementById('file-dropdown').classList.add('hidden');
-};
+// ==================== UI EVENT WIRING ====================
+function closePopovers() {
+  document.getElementById('main-menu-dd').classList.add('hidden');
+  document.getElementById('quick-add-menu').classList.add('hidden');
+}
+window.addEventListener('click', closePopovers);
 
-document.getElementById('btn-add-menu').addEventListener('click', (e) => {
+document.getElementById('btn-main-menu').addEventListener('click', (e) => {
   e.stopPropagation();
-  const dd = document.getElementById('add-dropdown');
-  const wasHidden = dd.classList.contains('hidden');
-  closeDropdowns();
-  if (wasHidden) {
-    const r = e.currentTarget.getBoundingClientRect();
-    dd.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 205))}px`;
-    dd.classList.remove('hidden');
-  }
+  const dd = document.getElementById('main-menu-dd');
+  const open = dd.classList.contains('hidden');
+  closePopovers();
+  if (open) dd.classList.remove('hidden');
 });
 
-document.getElementById('btn-file-menu').addEventListener('click', (e) => {
+document.getElementById('btn-project').addEventListener('click', (e) => {
   e.stopPropagation();
-  const dd = document.getElementById('file-dropdown');
-  const wasHidden = dd.classList.contains('hidden');
-  closeDropdowns();
-  if (wasHidden) {
-    const r = e.currentTarget.getBoundingClientRect();
-    dd.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 205))}px`;
-    dd.classList.remove('hidden');
-  }
+  const dd = document.getElementById('main-menu-dd');
+  dd.classList.toggle('hidden');
 });
 
-window.addEventListener('click', closeDropdowns);
+document.getElementById('btn-quick-add').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pop = document.getElementById('quick-add-menu');
+  const open = pop.classList.contains('hidden');
+  closePopovers();
+  if (open) pop.classList.remove('hidden');
+});
 
-document.querySelectorAll('#add-dropdown [data-add]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const obj = addObject(btn.dataset.add);
-    selectObject(obj);
-    closeDropdowns();
+document.getElementById('btn-exp-add').addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('quick-add-menu').classList.toggle('hidden');
+});
+
+document.querySelectorAll('#quick-add-menu [data-add]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const obj = addObject(b.dataset.add);
+    selectNode(obj);
+    closePopovers();
     hapticImpact('light');
-    showToast(`Added ${obj.name}`);
+    logOutput(`Added ${obj.name}`);
   });
 });
 
-document.querySelectorAll('#shading-modes button').forEach((b) => {
-  b.addEventListener('click', () => setShadingMode(b.dataset.shade));
-});
-document.querySelectorAll('#camera-views button').forEach((b) => {
-  b.addEventListener('click', () => setCameraPreset(b.dataset.cam));
-});
-
+// Top bar actions
 document.getElementById('btn-undo').addEventListener('click', undo);
 document.getElementById('btn-redo').addEventListener('click', redo);
+document.getElementById('btn-save-quick').addEventListener('click', saveSceneJSON);
+document.getElementById('btn-play').addEventListener('click', startPlayMode);
+document.getElementById('btn-pause').addEventListener('click', pausePlayMode);
+document.getElementById('btn-stop').addEventListener('click', stopPlayMode);
+document.getElementById('btn-stop-play').addEventListener('click', stopPlayMode);
 
-document.getElementById('btn-new-scene').addEventListener('click', () => {
-  buildShowcaseScene();
-  showToast('Loaded Showcase Scene');
+document.querySelectorAll('#workspace-modes button').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('#workspace-modes button').forEach((x) => x.classList.toggle('active', x === b));
+    const m = b.dataset.mode;
+    if (m === 'script') {
+      document.getElementById('props-filter').value = 'script';
+      renderProperties();
+    } else if (m === 'model') {
+      document.getElementById('props-filter').value = '';
+      setDrawer('assets');
+    } else {
+      document.getElementById('props-filter').value = '';
+      renderProperties();
+    }
+  });
 });
-document.getElementById('btn-empty-scene').addEventListener('click', () => {
-  buildEmptyBaseplate();
-  showToast('Created Empty Baseplate');
-});
-document.getElementById('btn-save-json').addEventListener('click', () => {
-  const json = JSON.stringify(serializeScene(), null, 2);
-  downloadBlob(new Blob([json], { type: 'application/json' }), 'aether3d-scene.json');
-  showToast('Saved aether3d-scene.json');
-});
-document.getElementById('btn-load-json').addEventListener('click', () => {
-  document.getElementById('file-import-input').click();
+
+// Main menu items
+document.getElementById('menu-showcase').addEventListener('click', buildBackyardShowcase);
+document.getElementById('menu-empty').addEventListener('click', buildEmptyFloor);
+document.getElementById('menu-save-json').addEventListener('click', saveSceneJSON);
+document.getElementById('menu-load-json').addEventListener('click', () => document.getElementById('file-import-input').click());
+document.getElementById('menu-export-glb').addEventListener('click', exportGLB);
+document.querySelectorAll('[data-quality]').forEach((b) => {
+  b.addEventListener('click', () => applyQualityLevel(Number(b.dataset.quality)));
 });
 document.getElementById('file-import-input').addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
+  const f = e.target.files?.[0];
+  if (!f) return;
   try {
-    const text = await file.text();
-    loadSceneData(JSON.parse(text));
-    showToast(`Loaded ${file.name}`);
+    loadSceneData(JSON.parse(await f.text()));
+    showToast(`Opened ${f.name}`);
   } catch {
-    showToast('Invalid scene JSON file');
+    showToast('Invalid JSON project');
   }
   e.target.value = '';
 });
-document.getElementById('btn-export-glb').addEventListener('click', exportGLB);
 
-document.getElementById('btn-play').addEventListener('click', () => setPlayMode(!playController.active));
-document.getElementById('btn-stop-play').addEventListener('click', () => setPlayMode(false));
+// Left panel tabs & close
+function setLeftTab(tab) {
+  document.getElementById('left-panel').classList.remove('closed');
+  document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b.dataset.leftTab === tab));
+  document.getElementById('view-explorer').classList.toggle('hidden', tab !== 'explorer');
+  document.getElementById('view-files').classList.toggle('hidden', tab !== 'files');
+  document.getElementById('sb-btn-explorer').classList.toggle('active', tab === 'explorer');
+  document.getElementById('sb-btn-files').classList.toggle('active', tab === 'files');
+  if (tab === 'files') refreshFilesList();
+  setTimeout(handleResize, 30);
+}
 
-document.getElementById('btn-toggle-outliner').addEventListener('click', () => {
-  document.getElementById('outliner-panel').classList.toggle('closed');
-  setTimeout(handleResize, 40);
+document.querySelectorAll('[data-left-tab]').forEach((b) => b.addEventListener('click', () => setLeftTab(b.dataset.leftTab)));
+document.getElementById('btn-close-left').addEventListener('click', () => {
+  document.getElementById('left-panel').classList.add('closed');
+  document.getElementById('sb-btn-explorer').classList.remove('active');
+  document.getElementById('sb-btn-files').classList.remove('active');
+  setTimeout(handleResize, 30);
 });
-document.getElementById('btn-toggle-inspector').addEventListener('click', () => {
-  document.getElementById('inspector-panel').classList.toggle('closed');
-  setTimeout(handleResize, 40);
-});
-document.getElementById('btn-toggle-timeline').addEventListener('click', () => {
-  document.getElementById('timeline-panel').classList.toggle('collapsed');
-  setTimeout(handleResize, 40);
-});
-
-document.getElementById('outliner-search').addEventListener('input', refreshOutliner);
-
-document.querySelectorAll('.inspector-tabs button').forEach((b) => {
-  b.addEventListener('click', () => {
-    activeTab = b.dataset.tab;
-    document.querySelectorAll('.inspector-tabs button').forEach((x) => x.classList.toggle('active', x === b));
-    renderInspector();
-  });
+document.getElementById('btn-close-right').addEventListener('click', () => {
+  document.getElementById('right-panel').classList.add('closed');
+  document.getElementById('sb-btn-properties').classList.remove('active');
+  setTimeout(handleResize, 30);
 });
 
-// Gizmo Toolbar
+document.getElementById('btn-exp-focus-search').addEventListener('click', () => document.getElementById('explorer-search').focus());
+document.getElementById('explorer-search').addEventListener('input', refreshExplorer);
+document.getElementById('props-filter').addEventListener('input', renderProperties);
+
+// Bottom status bar toggles
+document.getElementById('sb-btn-explorer').addEventListener('click', () => {
+  const lp = document.getElementById('left-panel');
+  if (!lp.classList.contains('closed') && !document.getElementById('view-explorer').classList.contains('hidden')) {
+    lp.classList.add('closed');
+    document.getElementById('sb-btn-explorer').classList.remove('active');
+    setTimeout(handleResize, 30);
+  } else {
+    setLeftTab('explorer');
+  }
+});
+document.getElementById('sb-btn-files').addEventListener('click', () => {
+  const lp = document.getElementById('left-panel');
+  if (!lp.classList.contains('closed') && !document.getElementById('view-files').classList.contains('hidden')) {
+    lp.classList.add('closed');
+    document.getElementById('sb-btn-files').classList.remove('active');
+    setTimeout(handleResize, 30);
+  } else {
+    setLeftTab('files');
+  }
+});
+document.getElementById('sb-btn-properties').addEventListener('click', () => {
+  const rp = document.getElementById('right-panel');
+  const closed = rp.classList.toggle('closed');
+  document.getElementById('sb-btn-properties').classList.toggle('active', !closed);
+  setTimeout(handleResize, 30);
+});
+document.getElementById('sb-btn-output').addEventListener('click', () => setDrawer('output'));
+document.getElementById('sb-btn-assets').addEventListener('click', () => setDrawer('assets'));
+document.getElementById('sb-btn-timeline').addEventListener('click', () => setDrawer('timeline'));
+document.getElementById('btn-close-drawer').addEventListener('click', () => setDrawer(activeDrawer));
+
+// Viewport floating pills
 function setTool(tool) {
-  document.querySelectorAll('#gizmo-toolbar [data-tool]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.tool === tool);
-  });
+  activeTool = tool;
+  document.querySelectorAll('#left-gizmo-pill [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   if (tool === 'select') {
     transformControls.enabled = false;
     transformControls.visible = false;
   } else {
     transformControls.enabled = true;
-    transformControls.visible = true;
+    transformControls.visible = !!selectedNode && typeof selectedNode !== 'string';
     transformControls.setMode(tool);
   }
+  updateStatusBar();
 }
+document.querySelectorAll('#left-gizmo-pill [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
-document.querySelectorAll('#gizmo-toolbar [data-tool]').forEach((b) => {
-  b.addEventListener('click', () => setTool(b.dataset.tool));
-});
-document.getElementById('btn-space').addEventListener('click', (e) => {
-  const next = transformControls.space === 'world' ? 'local' : 'world';
-  transformControls.setSpace(next);
-  e.currentTarget.textContent = next === 'world' ? 'WLD' : 'LOC';
-});
 document.getElementById('btn-snap').addEventListener('click', (e) => {
   snapEnabled = !snapEnabled;
   transformControls.setTranslationSnap(snapEnabled ? 0.5 : null);
   transformControls.setRotationSnap(snapEnabled ? THREE.MathUtils.degToRad(15) : null);
   e.currentTarget.classList.toggle('active', snapEnabled);
 });
-document.getElementById('btn-focus').addEventListener('click', focusSelected);
-document.getElementById('btn-dup').addEventListener('click', duplicateSelected);
-document.getElementById('btn-del').addEventListener('click', () => deleteObject(selectedObject));
-document.getElementById('hud-quality-btn').addEventListener('click', () => {
-  applyQualityLevel(qualityIndex + 1);
-  showToast(`Graphics Quality: ${QUALITY_LEVELS[qualityIndex].label}`);
+document.getElementById('btn-space').addEventListener('click', (e) => {
+  const next = transformControls.space === 'world' ? 'local' : 'world';
+  transformControls.setSpace(next);
+  e.currentTarget.classList.toggle('active', next === 'local');
+  showToast(`Space: ${next.toUpperCase()}`);
 });
 
-// Timeline Controls
+document.getElementById('btn-focus').addEventListener('click', () => {
+  if (selectedNode && typeof selectedNode !== 'string') {
+    const box = new THREE.Box3().setFromObject(selectedNode);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3()).length() || 3;
+    orbit.target.copy(center);
+    camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
+  } else {
+    orbit.target.set(0.6, 1.1, 0.8);
+    camera.position.set(11.8, 9.4, 13.6);
+  }
+  orbit.update();
+});
+
+document.getElementById('btn-toggle-bloom').addEventListener('click', (e) => {
+  bloomEnabled = !bloomEnabled;
+  e.currentTarget.classList.toggle('active-soft', bloomEnabled);
+  showToast(`Bloom: ${bloomEnabled ? 'ON' : 'OFF'}`);
+});
+
+document.getElementById('btn-toggle-grid').addEventListener('click', (e) => {
+  gridHelper.visible = !gridHelper.visible;
+  e.currentTarget.classList.toggle('active-soft', gridHelper.visible);
+});
+document.getElementById('btn-toggle-grid').classList.remove('active-soft');
+
+document.getElementById('btn-cycle-shade').addEventListener('click', () => {
+  const nextIdx = (SHADING_ORDER.indexOf(shadingMode) + 1) % SHADING_ORDER.length;
+  shadingMode = SHADING_ORDER[nextIdx];
+  for (const o of sceneObjects) applyShadingToObj(o);
+  showToast(`Shading: ${shadingMode.toUpperCase()}`);
+});
+
+document.getElementById('btn-cam-persp').addEventListener('click', (e) => {
+  camViewIdx = (camViewIdx + 1) % CAM_VIEWS.length;
+  const label = CAM_VIEWS[camViewIdx];
+  e.currentTarget.textContent = label;
+  const t = orbit.target.clone();
+  if (label === 'Top') camera.position.set(t.x, t.y + 22, t.z + 0.01);
+  else if (label === 'Front') camera.position.set(t.x, t.y + 2.5, t.z + 17);
+  else if (label === 'Side') camera.position.set(t.x + 17, t.y + 2.5, t.z);
+  else camera.position.set(t.x + 11.2, t.y + 8.3, t.z + 12.8);
+  orbit.update();
+});
+
+document.getElementById('btn-del').addEventListener('click', deleteSelected);
+document.getElementById('btn-dup').addEventListener('click', duplicateSelected);
+
+// Timeline events
 const scrubber = document.getElementById('tl-scrubber');
-const timeLabel = document.getElementById('tl-time-label');
-function updateTimelineUI() {
-  scrubber.value = String(tlTime);
-  timeLabel.textContent = `${tlTime.toFixed(2)}s / ${TL_DURATION.toFixed(2)}s`;
-}
 scrubber.addEventListener('input', (e) => {
   tlTime = Number(e.target.value);
   evaluateKeyframesAt(tlTime);
-  updateTimelineUI();
+  document.getElementById('tl-time-label').textContent = `${tlTime.toFixed(2)}s / ${TL_DURATION.toFixed(2)}s`;
 });
-document.getElementById('tl-play').addEventListener('click', () => {
+document.getElementById('tl-play').addEventListener('click', (e) => {
   tlPlaying = !tlPlaying;
-  document.getElementById('tl-play').textContent = tlPlaying ? '❚❚' : '▶';
+  e.currentTarget.textContent = tlPlaying ? '❚❚ Pause' : '▶ Play';
 });
 document.getElementById('tl-stop').addEventListener('click', () => {
   tlPlaying = false;
   tlTime = 0;
-  document.getElementById('tl-play').textContent = '▶';
+  document.getElementById('tl-play').textContent = '▶ Play';
   evaluateKeyframesAt(0);
-  updateTimelineUI();
+  scrubber.value = '0';
+  document.getElementById('tl-time-label').textContent = `0.00s / ${TL_DURATION.toFixed(2)}s`;
 });
 document.getElementById('tl-keyframe').addEventListener('click', addKeyframe);
 document.getElementById('tl-clear').addEventListener('click', () => {
-  if (!selectedObject) return;
-  selectedObject.userData.keyframes = [];
-  renderTimelineMarkers();
-  showToast('Cleared keyframes');
+  if (selectedNode && typeof selectedNode !== 'string') {
+    selectedNode.userData.keyframes = [];
+    renderTimelineMarkers();
+  }
 });
 
-// Keyboard Shortcuts (Editor)
+// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (playController.active) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    undo();
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-    e.preventDefault();
-    redo();
-  } else if (e.shiftKey && e.key.toLowerCase() === 'd') {
-    e.preventDefault();
-    duplicateSelected();
-  } else if (e.key.toLowerCase() === 'q') setTool('select');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if (e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); }
+  else if (e.key.toLowerCase() === 'q') setTool('select');
   else if (e.key.toLowerCase() === 'w') setTool('translate');
   else if (e.key.toLowerCase() === 'e') setTool('rotate');
   else if (e.key.toLowerCase() === 's') setTool('scale');
-  else if (e.key.toLowerCase() === 'f') focusSelected();
   else if (e.key.toLowerCase() === 'i') addKeyframe();
-  else if (e.key === 'Delete' || e.key === 'Backspace') deleteObject(selectedObject);
+  else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
 });
 
-// Responsive Layout Defaults (Collapse drawers on small phones so viewport shines immediately)
-if (window.innerWidth <= 920) {
-  document.getElementById('outliner-panel').classList.add('closed');
-  document.getElementById('inspector-panel').classList.add('closed');
-}
-
-// RESIZE HANDLING
+// ==================== RESIZE & BOOT ====================
 function handleResize() {
-  const w = Math.max(1, viewportWrap.clientWidth);
-  const h = Math.max(1, viewportWrap.clientHeight);
+  const w = Math.max(1, viewportFrame.clientWidth);
+  const h = Math.max(1, viewportFrame.clientHeight);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
@@ -1464,14 +1497,23 @@ function handleResize() {
   bloomPass.setSize(w, h);
 }
 window.addEventListener('resize', handleResize);
-new ResizeObserver(handleResize).observe(viewportWrap);
+new ResizeObserver(handleResize).observe(viewportFrame);
 
-// BOOT ENGINE
-applyQualityLevel(window.innerWidth <= 920 ? 1 : 2);
-buildShowcaseScene();
+populateAssetsShelf();
+applyQualityLevel(2);
+buildBackyardShowcase();
+refreshFilesList();
 handleResize();
 
-// MAIN RENDER LOOP
+// Collapse side docks only on narrow portrait screens; keep full 3-panel layout in landscape!
+if (window.innerWidth < 640) {
+  document.getElementById('left-panel').classList.add('closed');
+  document.getElementById('right-panel').classList.add('closed');
+  document.getElementById('sb-btn-explorer').classList.remove('active');
+  document.getElementById('sb-btn-properties').classList.remove('active');
+}
+
+// ==================== RENDER LOOP ====================
 const clock = new THREE.Clock();
 let fpsFrames = 0;
 let fpsAccum = 0;
@@ -1484,31 +1526,26 @@ function animate() {
   fpsAccum += dt;
   if (fpsAccum >= 0.5) {
     const fps = Math.round(fpsFrames / fpsAccum);
-    document.getElementById('hud-fps').textContent = `${fps} FPS`;
-    document.getElementById('hud-tris').textContent = `${renderer.info.render.triangles.toLocaleString()} tris`;
+    document.getElementById('top-fps').textContent = `${fps} fps`;
     fpsFrames = 0;
     fpsAccum = 0;
   }
 
   if (playController.active) {
     playController.update(dt);
-    evaluateKeyframesAt(playController.elapsed % TL_DURATION);
   } else {
     orbit.update();
     if (tlPlaying) {
       tlTime += dt;
       if (tlTime >= TL_DURATION) {
         if (document.getElementById('tl-loop').checked) tlTime %= TL_DURATION;
-        else {
-          tlTime = TL_DURATION;
-          tlPlaying = false;
-          document.getElementById('tl-play').textContent = '▶';
-        }
+        else { tlTime = TL_DURATION; tlPlaying = false; document.getElementById('tl-play').textContent = '▶ Play'; }
       }
       evaluateKeyframesAt(tlTime);
-      updateTimelineUI();
+      scrubber.value = String(tlTime);
+      document.getElementById('tl-time-label').textContent = `${tlTime.toFixed(2)}s / ${TL_DURATION.toFixed(2)}s`;
     }
-    if (selectedObject && selectedObject.isMesh && selectionBox.visible) {
+    if (selectedNode && typeof selectedNode !== 'string' && selectionBox.visible) {
       selectionBox.update();
     }
   }
@@ -1517,6 +1554,10 @@ function animate() {
     composer.render();
   } else {
     renderer.render(scene, camera);
+  }
+
+  if (!playController.active) {
+    viewCube.update();
   }
 }
 
