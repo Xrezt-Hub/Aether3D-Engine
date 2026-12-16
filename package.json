@@ -1,0 +1,26 @@
+{
+  "name": "aether3d-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Aether3D Engine — Blender-inspired High-Graphics 3D Game Engine & Creation Studio for Android, iOS, and Web",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "setup:android": "npm run build && (test -d android || npx cap add android) && node scripts/configure-native.mjs android && npx cap sync android",
+    "setup:ios": "npm run build && (test -d ios || npx cap add ios --packagemanager SPM) && node scripts/configure-native.mjs ios && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/haptics": "^7.0.0",
+    "@capacitor/ios": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0",
+    "three": "0.160.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0",
+    "vite": "^6.0.0"
+  }
+}

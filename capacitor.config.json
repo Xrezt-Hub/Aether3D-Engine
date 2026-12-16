@@ -1,0 +1,26 @@
+{
+  "appId": "com.xrezthub.aether3d",
+  "appName": "Aether3D Engine",
+  "webDir": "dist",
+  "backgroundColor": "#0b0d13",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0b0d13",
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0d13",
+    "allowsLinkPreview": false,
+    "scrollEnabled": false,
+    "preferredContentMode": "mobile"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK",
+      "backgroundColor": "#0b0d13"
+    }
+  }
+}

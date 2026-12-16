@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Aether3D" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <title>Aether3D Engine — 3D Game Studio</title>
+</head>
+<body>
+  <div id="app">
+    <!-- TOP BAR -->
+    <header id="topbar">
+      <div class="tb-group">
+        <button id="btn-toggle-outliner" class="icon-btn" title="Toggle Outliner">☰</button>
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-name">Aether3D</span>
+          <span class="brand-tag">ENGINE</span>
+        </div>
+      </div>
+
+      <div class="tb-group tb-scroll">
+        <div class="dropdown">
+          <button id="btn-add-menu" class="tb-btn accent-soft">+ Add ▾</button>
+          <div id="add-dropdown" class="dropdown-menu hidden">
+            <div class="dd-section">Meshes</div>
+            <button data-add="box">Cube</button>
+            <button data-add="sphere">UV Sphere</button>
+            <button data-add="cylinder">Cylinder</button>
+            <button data-add="cone">Cone</button>
+            <button data-add="torus">Torus</button>
+            <button data-add="torusKnot">Torus Knot</button>
+            <button data-add="capsule">Capsule</button>
+            <button data-add="icosahedron">Icosphere</button>
+            <button data-add="plane">Floor Plane</button>
+            <div class="dd-section">Game Objects</div>
+            <button data-add="jumppad">⚡ Jump Pad</button>
+            <button data-add="coin">★ Collectible Coin</button>
+            <button data-add="movingPlatform">⇄ Moving Platform</button>
+            <button data-add="crate">📦 Pushable Crate</button>
+            <button data-add="hazard">🔥 Hazard Block</button>
+            <div class="dd-section">Lighting</div>
+            <button data-add="pointLight">💡 Point Light</button>
+          </div>
+        </div>
+
+        <div class="seg-group" id="shading-modes" title="Viewport Shading">
+          <button data-shade="rendered" class="active">Rendered</button>
+          <button data-shade="solid">Solid</button>
+          <button data-shade="wireframe">Wire</button>
+          <button data-shade="normals">Normals</button>
+        </div>
+
+        <div class="seg-group hide-sm" id="camera-views" title="Camera Views">
+          <button data-cam="persp">Persp</button>
+          <button data-cam="top">Top</button>
+          <button data-cam="front">Front</button>
+          <button data-cam="side">Side</button>
+        </div>
+
+        <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)">↶</button>
+        <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)">↷</button>
+
+        <div class="dropdown">
+          <button id="btn-file-menu" class="tb-btn">File ▾</button>
+          <div id="file-dropdown" class="dropdown-menu hidden">
+            <button id="btn-new-scene">New Showcase Scene</button>
+            <button id="btn-empty-scene">Empty Baseplate</button>
+            <div class="dd-sep"></div>
+            <button id="btn-save-json">Save Scene (.json)</button>
+            <button id="btn-load-json">Load Scene (.json)</button>
+            <button id="btn-export-glb">Export 3D Model (.glb)</button>
+          </div>
+        </div>
+        <input id="file-import-input" type="file" accept=".json" class="hidden" />
+      </div>
+
+      <div class="tb-group">
+        <button id="btn-play" class="play-btn">▶ PLAY</button>
+        <button id="btn-toggle-timeline" class="icon-btn" title="Toggle Timeline">⏱</button>
+        <button id="btn-toggle-inspector" class="icon-btn" title="Toggle Inspector">⚙</button>
+      </div>
+    </header>
+
+    <!-- WORKSPACE -->
+    <div id="workspace">
+      <!-- LEFT: OUTLINER -->
+      <aside id="outliner-panel" class="side-panel left-panel">
+        <div class="panel-header">
+          <span>Scene Outliner</span>
+          <span id="obj-count" class="badge">0</span>
+        </div>
+        <div class="search-wrap">
+          <input id="outliner-search" type="text" placeholder="Search objects..." autocomplete="off" />
+        </div>
+        <div id="outliner-list" class="outliner-list"></div>
+      </aside>
+
+      <!-- CENTER: 3D VIEWPORT -->
+      <main id="viewport-wrap">
+        <canvas id="viewport-canvas"></canvas>
+
+        <!-- Floating Transform Toolbar -->
+        <div id="gizmo-toolbar" class="floating-bar">
+          <button data-tool="select" title="Select (Q)">↖</button>
+          <button data-tool="translate" class="active" title="Move (W)">✥</button>
+          <button data-tool="rotate" title="Rotate (E)">⟳</button>
+          <button data-tool="scale" title="Scale (S)">⤢</button>
+          <div class="bar-sep"></div>
+          <button id="btn-space" title="Local / World Space">WLD</button>
+          <button id="btn-snap" title="Toggle Grid Snap">SNAP</button>
+          <div class="bar-sep"></div>
+          <button id="btn-focus" title="Focus Selected (F)">◎</button>
+          <button id="btn-dup" title="Duplicate (Shift+D)">⧉</button>
+          <button id="btn-del" class="danger-btn" title="Delete (Del)">✕</button>
+        </div>
+
+        <!-- Viewport Stats HUD -->
+        <div id="stats-hud">
+          <span id="hud-fps">60 FPS</span>
+          <span class="dot">•</span>
+          <span id="hud-tris">0 tris</span>
+          <span class="dot">•</span>
+          <button id="hud-quality-btn" title="Cycle Graphics Quality">HIGH</button>
+        </div>
+
+        <!-- Toast Notifications -->
+        <div id="toast-container"></div>
+
+        <!-- PLAY MODE HUD -->
+        <div id="play-hud" class="hidden">
+          <div class="play-top-hud">
+            <div class="play-pill">★ Coins: <strong id="hud-coins">0</strong> / <span id="hud-coins-total">0</span></div>
+            <div class="play-pill" id="hud-timer">00:00</div>
+            <button id="btn-cam-mode" class="play-pill btn-pill">3RD PERSON</button>
+            <button id="btn-stop-play" class="play-pill stop-pill">■ STOP</button>
+          </div>
+          <div class="play-hints hide-touch">WASD Move • Space Jump (x2) • Shift Sprint • Drag Look • V Camera</div>
+
+          <!-- Mobile Touch Controls -->
+          <div id="touch-controls">
+            <div id="joystick-zone">
+              <div id="joystick-base">
+                <div id="joystick-knob"></div>
+              </div>
+            </div>
+            <div id="touch-look-zone"></div>
+            <div id="touch-action-btns">
+              <button id="btn-touch-sprint" class="touch-btn secondary">RUN</button>
+              <button id="btn-touch-jump" class="touch-btn primary">JUMP</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- RIGHT: INSPECTOR -->
+      <aside id="inspector-panel" class="side-panel right-panel">
+        <div class="inspector-tabs">
+          <button data-tab="transform" class="active">Xform</button>
+          <button data-tab="material">PBR</button>
+          <button data-tab="physics">Game</button>
+          <button data-tab="script">Script</button>
+          <button data-tab="world">World</button>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+    </div>
+
+    <!-- BOTTOM: KEYFRAME TIMELINE -->
+    <section id="timeline-panel" class="collapsed">
+      <div class="tl-controls">
+        <button id="tl-play" class="tb-btn accent-soft">▶</button>
+        <button id="tl-stop" class="tb-btn">■</button>
+        <button id="tl-keyframe" class="tb-btn warn-btn" title="Insert Keyframe (I)">◆ + Key</button>
+        <button id="tl-clear" class="tb-btn">Clear</button>
+        <label class="tl-loop"><input type="checkbox" id="tl-loop" checked /> Loop</label>
+        <span id="tl-time-label" class="tl-time">0.00s / 10.00s</span>
+      </div>
+      <div class="tl-track-wrap">
+        <input id="tl-scrubber" type="range" min="0" max="10" step="0.05" value="0" />
+        <div id="tl-markers"></div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
