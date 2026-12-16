@@ -26,14 +26,26 @@ function configureAndroid() {
     );
   }
 
-  // Ensure smooth orientation handling without restarting WebGL context
+  // Lock to sensorLandscape so the full 3-panel pro studio UI opens cleanly like desktop/tablet
+  if (manifest.includes('android:screenOrientation=')) {
+    manifest = manifest.replace(
+      /android:screenOrientation="[^"]*"/,
+      'android:screenOrientation="sensorLandscape"'
+    );
+  } else {
+    manifest = manifest.replace(
+      '<activity',
+      '<activity\n            android:screenOrientation="sensorLandscape"'
+    );
+  }
+
   manifest = manifest.replace(
     /android:configChanges="[^"]*"/,
     'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density"'
   );
 
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('[configure-native] Updated AndroidManifest.xml for high-performance WebGL2.');
+  console.log('[configure-native] Updated AndroidManifest.xml for landscape WebGL2 studio.');
 
   const stylesPath = path.resolve('android/app/src/main/res/values/styles.xml');
   if (fs.existsSync(stylesPath)) {
@@ -41,10 +53,9 @@ function configureAndroid() {
     if (!styles.includes('android:windowBackground')) {
       styles = styles.replace(
         '</style>',
-        '    <item name="android:windowBackground">#0B0D13</item>\n        <item name="android:navigationBarColor">#0B0D13</item>\n        <item name="android:statusBarColor">#0B0D13</item>\n    </style>'
+        '    <item name="android:windowBackground">#0D0F12</item>\n        <item name="android:navigationBarColor">#0D0F12</item>\n        <item name="android:statusBarColor">#0D0F12</item>\n    </style>'
       );
       fs.writeFileSync(stylesPath, styles, 'utf8');
-      console.log('[configure-native] Updated Android styles.xml with dark engine theme.');
     }
   }
 }
@@ -74,8 +85,17 @@ function configureIos() {
     }
   }
 
+  // Prefer landscape orientations for the 3-panel pro studio UI
+  const landscapeOrientations = `<key>UISupportedInterfaceOrientations</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n\t</array>`;
+  if (plist.includes('<key>UISupportedInterfaceOrientations</key>')) {
+    plist = plist.replace(
+      /<key>UISupportedInterfaceOrientations<\/key>\s*<array>[\s\S]*?<\/array>/,
+      landscapeOrientations
+    );
+  }
+
   fs.writeFileSync(plistPath, plist, 'utf8');
-  console.log('[configure-native] Updated iOS Info.plist for fullscreen WebGL rendering.');
+  console.log('[configure-native] Updated iOS Info.plist for landscape fullscreen studio.');
 }
 
 if (target === 'android' || target === 'all') configureAndroid();

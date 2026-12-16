@@ -1,12 +1,12 @@
 {
   "name": "Aether3D Engine",
   "short_name": "Aether3D",
-  "description": "High-Graphics Blender-Style 3D Game Engine & Creation Studio",
+  "description": "Pro Studio 3D Game Engine & Creation Suite for Android, iOS, and Web",
   "start_url": "./",
   "display": "fullscreen",
-  "orientation": "any",
-  "background_color": "#0b0d13",
-  "theme_color": "#0b0d13",
+  "orientation": "landscape",
+  "background_color": "#0d0f12",
+  "theme_color": "#0d0f12",
   "icons": [
     {
       "src": "./icon.svg",

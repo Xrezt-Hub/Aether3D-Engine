@@ -3,190 +3,318 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0d13" />
+  <meta name="theme-color" content="#0d0f12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Aether3D" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-  <title>Aether3D Engine — 3D Game Studio</title>
+  <title>Aether3D Studio — 3D Game Engine</title>
 </head>
 <body>
   <div id="app">
     <!-- TOP BAR -->
     <header id="topbar">
-      <div class="tb-group">
-        <button id="btn-toggle-outliner" class="icon-btn" title="Toggle Outliner">☰</button>
-        <div class="brand">
-          <img src="./icon.svg" alt="Aether3D Logo" class="brand-logo" />
-          <span class="brand-name">Aether3D</span>
-          <span class="brand-tag">ENGINE</span>
+      <div class="tb-left">
+        <button id="btn-project" class="pill-btn project-pill" title="Project Menu">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          <img src="./icon.svg" alt="Aether3D" class="project-logo" />
+          <span id="project-name">Aether3DProject</span>
+        </button>
+
+        <div class="pill-group">
+          <button id="btn-undo" class="ic-btn" title="Undo (Ctrl+Z)">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 00-4-4H4"/></svg>
+          </button>
+          <button id="btn-redo" class="ic-btn" title="Redo (Ctrl+Y)">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 014-4h12"/></svg>
+          </button>
+        </div>
+
+        <button id="btn-save-quick" class="ic-btn save-pill" title="Save Scene (.json)">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </button>
+      </div>
+
+      <div class="tb-center">
+        <div class="seg-pill" id="workspace-modes">
+          <button data-mode="home" class="active">Home</button>
+          <button data-mode="model">Model</button>
+          <button data-mode="ui">UI</button>
+          <button data-mode="script">Script</button>
+        </div>
+
+        <div class="pill-group transport-pill">
+          <button id="btn-play" class="ic-btn" title="Play Scene">
+            <svg class="ic" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+          </button>
+          <button id="btn-pause" class="ic-btn" title="Pause Simulation">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          </button>
+          <button id="btn-stop" class="ic-btn" title="Stop Simulation">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+          </button>
         </div>
       </div>
 
-      <div class="tb-group tb-scroll">
-        <div class="dropdown">
-          <button id="btn-add-menu" class="tb-btn accent-soft">+ Add ▾</button>
-          <div id="add-dropdown" class="dropdown-menu hidden">
-            <div class="dd-section">Meshes</div>
-            <button data-add="box">Cube</button>
-            <button data-add="sphere">UV Sphere</button>
-            <button data-add="cylinder">Cylinder</button>
-            <button data-add="cone">Cone</button>
-            <button data-add="torus">Torus</button>
-            <button data-add="torusKnot">Torus Knot</button>
-            <button data-add="capsule">Capsule</button>
-            <button data-add="icosahedron">Icosphere</button>
-            <button data-add="plane">Floor Plane</button>
-            <div class="dd-section">Game Objects</div>
-            <button data-add="jumppad">⚡ Jump Pad</button>
-            <button data-add="coin">★ Collectible Coin</button>
-            <button data-add="movingPlatform">⇄ Moving Platform</button>
-            <button data-add="crate">📦 Pushable Crate</button>
-            <button data-add="hazard">🔥 Hazard Block</button>
-            <div class="dd-section">Lighting</div>
-            <button data-add="pointLight">💡 Point Light</button>
-          </div>
-        </div>
-
-        <div class="seg-group" id="shading-modes" title="Viewport Shading">
-          <button data-shade="rendered" class="active">Rendered</button>
-          <button data-shade="solid">Solid</button>
-          <button data-shade="wireframe">Wire</button>
-          <button data-shade="normals">Normals</button>
-        </div>
-
-        <div class="seg-group hide-sm" id="camera-views" title="Camera Views">
-          <button data-cam="persp">Persp</button>
-          <button data-cam="top">Top</button>
-          <button data-cam="front">Front</button>
-          <button data-cam="side">Side</button>
-        </div>
-
-        <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)">↶</button>
-        <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)">↷</button>
-
-        <div class="dropdown">
-          <button id="btn-file-menu" class="tb-btn">File ▾</button>
-          <div id="file-dropdown" class="dropdown-menu hidden">
-            <button id="btn-new-scene">New Showcase Scene</button>
-            <button id="btn-empty-scene">Empty Baseplate</button>
-            <div class="dd-sep"></div>
-            <button id="btn-save-json">Save Scene (.json)</button>
-            <button id="btn-load-json">Load Scene (.json)</button>
-            <button id="btn-export-glb">Export 3D Model (.glb)</button>
-          </div>
-        </div>
-        <input id="file-import-input" type="file" accept=".json" class="hidden" />
-      </div>
-
-      <div class="tb-group">
-        <button id="btn-play" class="play-btn">▶ PLAY</button>
-        <button id="btn-toggle-timeline" class="icon-btn" title="Toggle Timeline">⏱</button>
-        <button id="btn-toggle-inspector" class="icon-btn" title="Toggle Inspector">⚙</button>
+      <div class="tb-right">
+        <span id="top-fps" class="fps-readout">60 fps</span>
+        <button id="btn-main-menu" class="ic-btn" title="Studio Menu">
+          <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+        </button>
       </div>
     </header>
 
-    <!-- WORKSPACE -->
+    <!-- MAIN MENU DROPDOWN -->
+    <div id="main-menu-dd" class="studio-menu hidden">
+      <div class="menu-label">Scene</div>
+      <button id="menu-showcase">Load Backyard Deck Showcase</button>
+      <button id="menu-empty">New Empty Studio Floor</button>
+      <div class="menu-sep"></div>
+      <div class="menu-label">Import / Export</div>
+      <button id="menu-save-json">Save Project (.json)</button>
+      <button id="menu-load-json">Open Project (.json)</button>
+      <button id="menu-export-glb">Export Scene (.glb)</button>
+      <div class="menu-sep"></div>
+      <div class="menu-label">Graphics Quality</div>
+      <button data-quality="0">Low (Battery Saver)</button>
+      <button data-quality="1">Medium (Balanced)</button>
+      <button data-quality="2">High (Soft Shadows)</button>
+      <button data-quality="3">Ultra (Sharp PBR)</button>
+    </div>
+    <input id="file-import-input" type="file" accept=".json" class="hidden" />
+
+    <!-- QUICK ADD POPOVER (ABOVE + BUTTON) -->
+    <div id="quick-add-menu" class="studio-menu quick-add-popover hidden">
+      <div class="menu-label">Primitives</div>
+      <button data-add="box">Cube</button>
+      <button data-add="sphere">Sphere</button>
+      <button data-add="cylinder">Cylinder</button>
+      <button data-add="cone">Cone</button>
+      <button data-add="torus">Torus</button>
+      <button data-add="capsule">Capsule</button>
+      <button data-add="plane">Floor Plane</button>
+      <div class="menu-sep"></div>
+      <div class="menu-label">Architectural & Game</div>
+      <button data-add="deck">Pergola Deck</button>
+      <button data-add="firepit">Stone Fire Pit</button>
+      <button data-add="chair">Adirondack Chair</button>
+      <button data-add="jumppad">Jump Pad</button>
+      <button data-add="coin">Collectible Coin</button>
+      <button data-add="movingPlatform">Moving Platform</button>
+      <button data-add="crate">Pushable Crate</button>
+      <button data-add="pointLight">Point Light</button>
+    </div>
+
+    <!-- MAIN 3-COLUMN STUDIO WORKSPACE -->
     <div id="workspace">
-      <!-- LEFT: OUTLINER -->
-      <aside id="outliner-panel" class="side-panel left-panel">
-        <div class="panel-header">
-          <span>Scene Outliner</span>
-          <span id="obj-count" class="badge">0</span>
+      <!-- LEFT PANEL: EXPLORER / FILES -->
+      <aside id="left-panel" class="dock-panel">
+        <div class="dock-tabs">
+          <div class="dock-tab-group">
+            <button data-left-tab="explorer" class="dock-tab active">
+              <svg class="ic sm" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>
+              Explorer
+            </button>
+            <button data-left-tab="files" class="dock-tab">
+              <svg class="ic sm" viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
+              Files
+            </button>
+          </div>
+          <button id="btn-close-left" class="close-btn" title="Close Panel">×</button>
         </div>
-        <div class="search-wrap">
-          <input id="outliner-search" type="text" placeholder="Search objects..." autocomplete="off" />
+
+        <!-- EXPLORER VIEW -->
+        <div id="view-explorer" class="dock-content">
+          <div class="sub-header">
+            <span>Explorer</span>
+            <div class="sub-actions">
+              <button id="btn-exp-add" class="mini-ic-btn" title="Add Node">+</button>
+              <button id="btn-exp-focus-search" class="mini-ic-btn" title="Search">
+                <svg class="ic sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="search-bar-row">
+            <input id="explorer-search" type="text" placeholder="Search nodes..." autocomplete="off" />
+            <label class="multi-check" title="Multi-select">
+              <input id="chk-multi" type="checkbox" />
+              <span>Multi</span>
+            </label>
+          </div>
+          <div id="explorer-tree" class="tree-list"></div>
         </div>
-        <div id="outliner-list" class="outliner-list"></div>
+
+        <!-- FILES VIEW -->
+        <div id="view-files" class="dock-content hidden">
+          <div class="sub-header">
+            <span>Project Files</span>
+          </div>
+          <div id="files-list" class="tree-list"></div>
+        </div>
       </aside>
 
-      <!-- CENTER: 3D VIEWPORT -->
-      <main id="viewport-wrap">
-        <canvas id="viewport-canvas"></canvas>
+      <!-- CENTER: ROUNDED 3D VIEWPORT + OPTIONAL BOTTOM DRAWER -->
+      <div id="center-column">
+        <main id="viewport-frame">
+          <canvas id="viewport-canvas"></canvas>
 
-        <!-- Floating Transform Toolbar -->
-        <div id="gizmo-toolbar" class="floating-bar">
-          <button data-tool="select" title="Select (Q)">↖</button>
-          <button data-tool="translate" class="active" title="Move (W)">✥</button>
-          <button data-tool="rotate" title="Rotate (E)">⟳</button>
-          <button data-tool="scale" title="Scale (S)">⤢</button>
-          <div class="bar-sep"></div>
-          <button id="btn-space" title="Local / World Space">WLD</button>
-          <button id="btn-snap" title="Toggle Grid Snap">SNAP</button>
-          <div class="bar-sep"></div>
-          <button id="btn-focus" title="Focus Selected (F)">◎</button>
-          <button id="btn-dup" title="Duplicate (Shift+D)">⧉</button>
-          <button id="btn-del" class="danger-btn" title="Delete (Del)">✕</button>
-        </div>
-
-        <!-- Viewport Stats HUD -->
-        <div id="stats-hud">
-          <span id="hud-fps">60 FPS</span>
-          <span class="dot">•</span>
-          <span id="hud-tris">0 tris</span>
-          <span class="dot">•</span>
-          <button id="hud-quality-btn" title="Cycle Graphics Quality">HIGH</button>
-        </div>
-
-        <!-- Toast Notifications -->
-        <div id="toast-container"></div>
-
-        <!-- PLAY MODE HUD -->
-        <div id="play-hud" class="hidden">
-          <div class="play-top-hud">
-            <div class="play-pill">★ Coins: <strong id="hud-coins">0</strong> / <span id="hud-coins-total">0</span></div>
-            <div class="play-pill" id="hud-timer">00:00</div>
-            <button id="btn-cam-mode" class="play-pill btn-pill">3RD PERSON</button>
-            <button id="btn-stop-play" class="play-pill stop-pill">■ STOP</button>
+          <!-- LEFT VERTICAL FLOATING GIZMO PILL -->
+          <div id="left-gizmo-pill" class="vp-pill vertical-pill">
+            <button data-tool="select" title="Select (Q)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M5 3l14 9-7 1.5L9 20 5 3z"/></svg>
+            </button>
+            <button data-tool="translate" class="active" title="Move (W)">
+              <svg class="ic" viewBox="0 0 24 24"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+            </button>
+            <button data-tool="rotate" title="Rotate (E)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+            </button>
+            <button data-tool="scale" title="Scale (S)">
+              <svg class="ic" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+            <div class="vp-sep-h"></div>
+            <button id="btn-snap" title="Toggle Grid Snap">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M6 15V6a6 6 0 0112 0v9"/><path d="M6 15a2 2 0 002 2h1a2 2 0 002-2v-3"/><path d="M18 15a2 2 0 01-2 2h-1a2 2 0 01-2-2v-3"/></svg>
+            </button>
+            <button id="btn-space" title="Toggle Local / World Space">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            </button>
           </div>
-          <div class="play-hints hide-touch">WASD Move • Space Jump (x2) • Shift Sprint • Drag Look • V Camera</div>
 
-          <!-- Mobile Touch Controls -->
-          <div id="touch-controls">
-            <div id="joystick-zone">
-              <div id="joystick-base">
-                <div id="joystick-knob"></div>
+          <!-- TOP-RIGHT FLOATING VIEW OPTIONS PILL -->
+          <div id="top-right-pill" class="vp-pill horizontal-pill">
+            <button id="btn-focus" title="Focus Selected (F)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="2.2"/></svg>
+            </button>
+            <button id="btn-toggle-bloom" title="Toggle Post Bloom">
+              <svg class="ic" viewBox="0 0 24 24"><polyline points="3 12 7 12 10 5 14 19 17 12 21 12"/></svg>
+            </button>
+            <button id="btn-toggle-grid" class="active-soft" title="Toggle Floor Grid">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="4" x2="10" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
+            </button>
+            <button id="btn-cycle-shade" title="Cycle Shading (Rendered / Clay / Wire / Normals)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>
+            </button>
+            <button id="btn-cam-persp" class="text-pill-btn" title="Cycle Camera View">Persp</button>
+          </div>
+
+          <!-- INTERACTIVE 3D VIEWCUBE GIZMO -->
+          <div id="viewcube-wrap" title="Drag or Tap Faces to Orbit">
+            <canvas id="viewcube-canvas" width="128" height="128"></canvas>
+          </div>
+
+          <!-- BOTTOM-CENTER FLOATING ACTION PILL -->
+          <div id="bottom-action-pill" class="vp-pill action-pill">
+            <button id="btn-del" title="Delete Selected (Del)">
+              <svg class="ic" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+            </button>
+            <button id="btn-quick-add" class="add-circle-btn" title="Add Object">
+              <svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="btn-dup" title="Duplicate Selected (Shift+D)">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+            </button>
+          </div>
+
+          <!-- TOAST NOTIFICATIONS -->
+          <div id="toast-container"></div>
+
+          <!-- PLAY MODE OVERLAY HUD -->
+          <div id="play-hud" class="hidden">
+            <div class="play-top-hud">
+              <div class="play-pill">Coins: <strong id="hud-coins">0</strong> / <span id="hud-coins-total">0</span></div>
+              <div class="play-pill" id="hud-timer">00:00</div>
+              <button id="btn-cam-mode" class="play-pill btn-pill">3rd Person</button>
+              <button id="btn-stop-play" class="play-pill stop-pill">Stop</button>
+            </div>
+            <div id="touch-controls">
+              <div id="joystick-zone">
+                <div id="joystick-base"><div id="joystick-knob"></div></div>
+              </div>
+              <div id="touch-look-zone"></div>
+              <div id="touch-action-btns">
+                <button id="btn-touch-sprint" class="touch-btn secondary">RUN</button>
+                <button id="btn-touch-jump" class="touch-btn primary">JUMP</button>
               </div>
             </div>
-            <div id="touch-look-zone"></div>
-            <div id="touch-action-btns">
-              <button id="btn-touch-sprint" class="touch-btn secondary">RUN</button>
-              <button id="btn-touch-jump" class="touch-btn primary">JUMP</button>
+          </div>
+        </main>
+
+        <!-- COLLAPSIBLE BOTTOM DRAWER (OUTPUT / ASSETS / TIMELINE) -->
+        <section id="bottom-drawer" class="hidden">
+          <div class="drawer-header">
+            <span id="drawer-title">Output</span>
+            <button id="btn-close-drawer" class="close-btn">×</button>
+          </div>
+          <div id="drawer-output" class="drawer-body hidden"></div>
+          <div id="drawer-assets" class="drawer-body assets-grid hidden"></div>
+          <div id="drawer-timeline" class="drawer-body timeline-body hidden">
+            <div class="tl-controls">
+              <button id="tl-play" class="pill-btn sm-btn">▶ Play</button>
+              <button id="tl-stop" class="pill-btn sm-btn">■ Reset</button>
+              <button id="tl-keyframe" class="pill-btn sm-btn">◆ Keyframe (I)</button>
+              <button id="tl-clear" class="pill-btn sm-btn">Clear</button>
+              <label class="tl-loop"><input type="checkbox" id="tl-loop" checked /> Loop</label>
+              <span id="tl-time-label" class="tl-time">0.00s / 10.00s</span>
+            </div>
+            <div class="tl-track-wrap">
+              <input id="tl-scrubber" type="range" min="0" max="10" step="0.05" value="0" />
+              <div id="tl-markers"></div>
             </div>
           </div>
-        </div>
-      </main>
+        </section>
+      </div>
 
-      <!-- RIGHT: INSPECTOR -->
-      <aside id="inspector-panel" class="side-panel right-panel">
-        <div class="inspector-tabs">
-          <button data-tab="transform" class="active">Xform</button>
-          <button data-tab="material">PBR</button>
-          <button data-tab="physics">Game</button>
-          <button data-tab="script">Script</button>
-          <button data-tab="world">World</button>
+      <!-- RIGHT PANEL: PROPERTIES -->
+      <aside id="right-panel" class="dock-panel">
+        <div class="dock-tabs">
+          <div class="dock-tab-group">
+            <button class="dock-tab active">
+              <svg class="ic sm" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="11" cy="17" r="2"/></svg>
+              Properties
+            </button>
+          </div>
+          <button id="btn-close-right" class="close-btn" title="Close Panel">×</button>
         </div>
-        <div id="inspector-body" class="inspector-body"></div>
+        <div class="dock-content">
+          <div class="sub-header"><span>Properties</span></div>
+          <div class="search-bar-row">
+            <input id="props-filter" type="text" placeholder="Filter Properties..." autocomplete="off" />
+          </div>
+          <div id="props-body" class="props-body"></div>
+        </div>
       </aside>
     </div>
 
-    <!-- BOTTOM: KEYFRAME TIMELINE -->
-    <section id="timeline-panel" class="collapsed">
-      <div class="tl-controls">
-        <button id="tl-play" class="tb-btn accent-soft">▶</button>
-        <button id="tl-stop" class="tb-btn">■</button>
-        <button id="tl-keyframe" class="tb-btn warn-btn" title="Insert Keyframe (I)">◆ + Key</button>
-        <button id="tl-clear" class="tb-btn">Clear</button>
-        <label class="tl-loop"><input type="checkbox" id="tl-loop" checked /> Loop</label>
-        <span id="tl-time-label" class="tl-time">0.00s / 10.00s</span>
+    <!-- BOTTOM STATUS BAR -->
+    <footer id="statusbar">
+      <div class="sb-left">
+        <span id="sb-tool">Move tool</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-selected">0 selected</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-nodes">0 nodes</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-script-status">main.js OK</span>
+
+        <div class="sb-toggles">
+          <button id="sb-btn-explorer" class="sb-pill active">Explorer</button>
+          <button id="sb-btn-files" class="sb-pill">Files</button>
+          <button id="sb-btn-properties" class="sb-pill active">Properties</button>
+          <button id="sb-btn-output" class="sb-pill">Output</button>
+          <button id="sb-btn-assets" class="sb-pill">Assets</button>
+          <button id="sb-btn-timeline" class="sb-pill">Timeline</button>
+        </div>
       </div>
-      <div class="tl-track-wrap">
-        <input id="tl-scrubber" type="range" min="0" max="10" step="0.05" value="0" />
-        <div id="tl-markers"></div>
+
+      <div class="sb-right">
+        <span id="sb-tris">0 tris</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-backend">WebGL2 PBR</span>
       </div>
-    </section>
+    </footer>
   </div>
 
   <script type="module" src="/src/main.js"></script>
