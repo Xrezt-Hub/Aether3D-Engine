@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * LFS (Learn Fast Script) — Beginner-Friendly 3D Game Scripting Language
  * Designed to be learned in 2-3 days with plain-English blocks, zero semicolons,
- * string interpolation, human-friendly error messages, native 3D commands, and 2D HUD hooks.
+ * string interpolation, human-friendly error messages, native 3D commands, Audio, and 2D HUD hooks.
  */
 
 export const LFS_TEMPLATES = [
@@ -17,7 +17,7 @@ float 0.35, 2.4`
   {
     id: 'nearGlow',
     label: 'Proximity Glow',
-    code: `# Glows cyan when the player walks nearby
+    code: `# Glows cyan & chimes when the player walks nearby
 on start
     lit = false
 end
@@ -27,6 +27,7 @@ on update
         glow 2.2, "#38bdf8"
         if not lit
             lit = true
+            play_sound "chime"
             say "{name} activated!"
             burst "#38bdf8", 12
         end
@@ -51,13 +52,14 @@ end`
   {
     id: 'bounceTrap',
     label: 'Bounce Pad',
-    code: `# Launches the player and adds score on touch
+    code: `# Launches the player with sound & score on touch
 on update
     spin 0.8
 end
 
 on touch
     jump_player 18
+    play_sound "bounce"
     add_score 25
     burst "#fbbf24", 18
     say "Boing! Score is now {score}"
@@ -66,7 +68,7 @@ end`
   {
     id: 'healStation',
     label: 'Heal Station',
-    code: `# Restores player health & updates HUD on touch
+    code: `# Restores player health, plays chime & updates HUD
 on update
     spin 0.7
     glow 1.4, "#22c55e"
@@ -74,6 +76,7 @@ end
 
 on touch
     heal 25
+    play_sound "heal"
     burst "#22c55e", 16
     say "Healed! HP is {health}"
 end`
@@ -96,6 +99,9 @@ export const LFS_CHEATSHEET = [
   ['color "#38bdf8"', 'Change material color'],
   ['glow 2.0, "#38bdf8"', 'Set emissive glow power & color'],
   ['burst "#fbbf24", 14', 'Spawn particle burst'],
+  ['play_sound "coin"', 'Play synth SFX or imported audio'],
+  ['play_sound "bgm", 0.6, true', 'Play audio with volume & loop'],
+  ['stop_sound', 'Stop playing/looping custom sounds'],
   ['jump_player 18', 'Launch player upward'],
   ['add_score 10', 'Add points to the 2D HUD score'],
   ['heal 20 / damage 15', 'Change player HP on the HUD bar'],
@@ -120,8 +126,9 @@ const RESERVED_WORDS = new Set([
   'to', 'return', 'on', 'true', 'false', 'and', 'or', 'not',
   'is', 'above', 'below', 'at', 'least', 'most', 'say', 'spin',
   'move', 'goto', 'float', 'scale', 'color', 'glow', 'orbit',
-  'burst', 'jump_player', 'set_ui', 'add_score', 'set_health',
-  'heal', 'damage', 'hide', 'show', 'break', 'continue'
+  'burst', 'jump_player', 'play_sound', 'stop_sound',
+  'set_ui', 'add_score', 'set_health', 'heal', 'damage',
+  'hide', 'show', 'break', 'continue'
 ]);
 
 function stripComment(line) {
@@ -195,7 +202,6 @@ function transformCodeChunk(chunk, localVars) {
   s = s.replace(/\bor\b/g, '||');
   s = s.replace(/\bnot\b/g, '!');
 
-  // Mobile-safe identifier rewrite without regex lookbehind (compatible with all WebViews)
   s = s.replace(/(^|[^.\w$])([a-zA-Z_]\w*)(?!\s*:)/g, (match, prefix, ident) => {
     if (BUILTIN_PROPS.has(ident) && !localVars.has(ident)) {
       return `${prefix}__lfs.${ident}`;
@@ -358,6 +364,7 @@ export function transpileLFS(source) {
 
       if (raw === 'hide') { currentTarget.push('__lfs.hide();'); continue; }
       if (raw === 'show') { currentTarget.push('__lfs.show();'); continue; }
+      if (raw === 'stop_sound') { currentTarget.push('__lfs.stopSound();'); continue; }
 
       const spinAxisMatch = raw.match(/^spin\s+([xyz])\s+(.+)$/i);
       if (spinAxisMatch) {
@@ -367,12 +374,14 @@ export function transpileLFS(source) {
         continue;
       }
 
-      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
+      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const argsRaw = cmdMatch[2] !== undefined ? cmdMatch[2] : (cmdMatch[3] || '');
         const fnMap = {
           jump_player: 'jumpPlayer',
+          play_sound: 'playSound',
+          stop_sound: 'stopSound',
           set_ui: 'setUi',
           add_score: 'addScore',
           set_health: 'setHealth'
@@ -574,6 +583,14 @@ export function compileLFSScript(source) {
 
       jumpPlayer(force = 17.5) {
         runtimeApi.launchPlayer(Number(force) || 17.5);
+      },
+
+      playSound(name = 'chime', volume = 0.85, loop = false) {
+        if (runtimeApi.playSound) runtimeApi.playSound(name, volume, loop);
+      },
+
+      stopSound(name) {
+        if (runtimeApi.stopSound) runtimeApi.stopSound(name);
       },
 
       setUi(widgetName, value) {

@@ -16,8 +16,8 @@ const LFS_OPERATORS = new Set([
 
 const LFS_COMMANDS = new Set([
   'say', 'spin', 'move', 'goto', 'float', 'scale', 'color', 'glow',
-  'orbit', 'burst', 'jump_player', 'set_ui', 'add_score', 'set_health',
-  'heal', 'damage', 'hide', 'show'
+  'orbit', 'burst', 'jump_player', 'play_sound', 'stop_sound',
+  'set_ui', 'add_score', 'set_health', 'heal', 'damage', 'hide', 'show'
 ]);
 
 const LFS_PROPS = new Set([
@@ -89,7 +89,6 @@ function highlightLFSCodeChunk(chunk, prevWordRef = { value: '' }) {
   while (i < chunk.length) {
     const ch = chunk[i];
 
-    // Whitespace
     if (/\s/.test(ch)) {
       let j = i + 1;
       while (j < chunk.length && /\s/.test(chunk[j])) j++;
@@ -98,7 +97,6 @@ function highlightLFSCodeChunk(chunk, prevWordRef = { value: '' }) {
       continue;
     }
 
-    // Numbers
     if (/\d/.test(ch) || (ch === '.' && /\d/.test(chunk[i + 1] || ''))) {
       let j = i + 1;
       while (j < chunk.length && /[\d.]/.test(chunk[j])) j++;
@@ -108,7 +106,6 @@ function highlightLFSCodeChunk(chunk, prevWordRef = { value: '' }) {
       continue;
     }
 
-    // Identifiers & Keywords
     if (/[a-zA-Z_]/.test(ch)) {
       let j = i + 1;
       while (j < chunk.length && /[a-zA-Z0-9_]/.test(chunk[j])) j++;
@@ -141,7 +138,6 @@ function highlightLFSCodeChunk(chunk, prevWordRef = { value: '' }) {
       continue;
     }
 
-    // Operators & punctuation
     if (/[=+\-*/%<>!,()[\]]/.test(ch)) {
       out += span('punct', ch);
       prevWordRef.value = '';
@@ -165,13 +161,11 @@ function highlightLFSLine(line) {
   while (i < line.length) {
     const ch = line[i];
 
-    // Comment to end of line
     if (ch === '#') {
       out += span('comment', line.slice(i));
       break;
     }
 
-    // String literal
     if (ch === '"' || ch === "'") {
       const quote = ch;
       let j = i + 1;
@@ -186,7 +180,6 @@ function highlightLFSLine(line) {
       continue;
     }
 
-    // Collect non-string, non-comment chunk
     let j = i;
     while (j < line.length && line[j] !== '#' && line[j] !== '"' && line[j] !== "'") {
       j++;
@@ -205,13 +198,11 @@ function highlightJSLine(line) {
   while (i < line.length) {
     const ch = line[i];
 
-    // Single-line comment
     if (ch === '/' && line[i + 1] === '/') {
       out += span('comment', line.slice(i));
       break;
     }
 
-    // Inline block comment
     if (ch === '/' && line[i + 1] === '*') {
       const end = line.indexOf('*/', i + 2);
       const sliceEnd = end === -1 ? line.length : end + 2;
@@ -220,7 +211,6 @@ function highlightJSLine(line) {
       continue;
     }
 
-    // String literal
     if (ch === '"' || ch === "'" || ch === '`') {
       const quote = ch;
       let j = i + 1;
@@ -234,7 +224,6 @@ function highlightJSLine(line) {
       continue;
     }
 
-    // Numbers
     if (/\d/.test(ch)) {
       let j = i + 1;
       while (j < line.length && /[\d.xXa-fA-F]/.test(line[j])) j++;
@@ -243,7 +232,6 @@ function highlightJSLine(line) {
       continue;
     }
 
-    // Identifiers
     if (/[a-zA-Z_$]/.test(ch)) {
       let j = i + 1;
       while (j < line.length && /[a-zA-Z0-9_$]/.test(line[j])) j++;
@@ -274,7 +262,6 @@ function highlightJSLine(line) {
 export function highlightCode(code, lang = 'lfs') {
   const lines = String(code || '').split('\n');
   const htmlLines = lines.map((line) => (lang === 'js' ? highlightJSLine(line) : highlightLFSLine(line)));
-  // Trailing newline ensures the final blank line matches textarea height & scroll
   return htmlLines.join('\n') + '\n';
 }
 
@@ -403,7 +390,6 @@ export class CodeEditorController {
   }
 
   handleKeyDown(e) {
-    // Tab / Shift+Tab indentation
     if (e.key === 'Tab') {
       e.preventDefault();
       const start = this.ta.selectionStart;
@@ -428,7 +414,6 @@ export class CodeEditorController {
       return;
     }
 
-    // Smart auto-indent on Enter
     if (e.key === 'Enter') {
       e.preventDefault();
       const start = this.ta.selectionStart;
