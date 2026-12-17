@@ -168,7 +168,7 @@
         </div>
       </aside>
 
-      <!-- CENTER: ROUNDED 3D VIEWPORT + LFS SCRIPT STUDIO + OPTIONAL BOTTOM DRAWER -->
+      <!-- CENTER: ROUNDED 3D VIEWPORT + UI STUDIO + LFS SCRIPT STUDIO + BOTTOM DRAWER -->
       <div id="center-column">
         <main id="viewport-frame">
           <canvas id="viewport-canvas"></canvas>
@@ -245,6 +245,9 @@
 
           <!-- PLAY MODE OVERLAY HUD -->
           <div id="play-hud" class="hidden">
+            <!-- USER-DESIGNED 2D HUD OVERLAY LAYER -->
+            <div id="custom-hud-layer" class="custom-hud-layer hidden"></div>
+
             <div class="play-top-hud">
               <div class="play-pill">Coins: <strong id="hud-coins">0</strong> / <span id="hud-coins-total">0</span></div>
               <div class="play-pill" id="hud-timer">00:00</div>
@@ -263,6 +266,52 @@
             </div>
           </div>
         </main>
+
+        <!-- 2D HUD & UI OVERLAY EDITOR WORKSPACE (UI TAB) -->
+        <section id="ui-workspace" class="hidden">
+          <div class="sw-header">
+            <div class="sw-left">
+              <span class="ui-pill-tag">HUD UI</span>
+              <div class="ui-add-bar">
+                <button class="pill-btn sm-btn" data-ui-add="bar">+ Health Bar</button>
+                <button class="pill-btn sm-btn" data-ui-add="label">+ Label</button>
+                <button class="pill-btn sm-btn" data-ui-add="button">+ Button</button>
+                <button class="pill-btn sm-btn" data-ui-add="panel">+ Panel</button>
+                <button class="pill-btn sm-btn" data-ui-add="crosshair">+ Crosshair</button>
+              </div>
+            </div>
+            <div class="sw-actions">
+              <select id="ui-preset-select" title="HUD Template">
+                <option value="">Presets...</option>
+                <option value="actionRpg">Action RPG HUD</option>
+                <option value="fpsHud">FPS Reticle HUD</option>
+                <option value="minimal">Minimal Score HUD</option>
+                <option value="clear">Clear Canvas</option>
+              </select>
+              <button id="ui-btn-snap" class="pill-btn sm-btn sw-primary-btn" title="Snap to Grid">Grid</button>
+              <button id="ui-btn-dup" class="pill-btn sm-btn" title="Duplicate Widget">Dup</button>
+              <button id="ui-btn-del" class="pill-btn sm-btn" title="Delete Widget">Del</button>
+              <label class="tl-loop" title="Show custom HUD during Play Mode">
+                <input type="checkbox" id="ui-chk-runtime" checked /> Live
+              </label>
+              <button id="ui-btn-test" class="pill-btn sm-btn sw-run-btn">▶ Test HUD</button>
+              <button id="ui-btn-close" class="close-btn" title="Back to 3D Viewport">×</button>
+            </div>
+          </div>
+
+          <div class="ui-editor-main">
+            <!-- Left Layers Sidebar -->
+            <aside class="ui-layers-pane">
+              <div class="sw-docs-title">HUD Layers</div>
+              <div id="ui-layers-list" class="ui-layers-list"></div>
+            </aside>
+
+            <!-- Interactive 16:9 2D Overlay Stage -->
+            <div class="ui-stage-wrap">
+              <div id="ui-canvas-stage" class="ui-canvas-stage grid-on"></div>
+            </div>
+          </div>
+        </section>
 
         <!-- DEDICATED LFS SCRIPT STUDIO WORKSPACE (SCRIPT TAB) -->
         <section id="script-workspace" class="hidden">
@@ -295,7 +344,7 @@
                 id="sw-editor"
                 class="sw-code-input"
                 spellcheck="false"
-                placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    say &quot;Boing!&quot;&#10;end"
+                placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
               ></textarea>
               <div id="sw-error" class="sw-error hidden"></div>
             </div>

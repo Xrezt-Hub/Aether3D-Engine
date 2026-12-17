@@ -4,29 +4,30 @@
 
 # Aether3D Engine (Android, iOS & Web)
 
-A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, **LFS (Learn Fast Script)**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
+A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, **LFS (Learn Fast Script)**, a **2D HUD & UI Overlay Editor**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
 
 ## Features
 
-- **Built-In LFS (Learn Fast Script) Coding Language:** Script any 3D object in plain English without semicolons or curly braces—learnable in 2–3 days. Includes a dedicated **Script Studio** tab with one-tap templates, an interactive Quick Guide cheatsheet, line-accurate beginner error messages, `.lfs` import/export, and native 3D game commands (`spin`, `float`, `move`, `goto`, `orbit`, `color`, `glow`, `burst`, `jump_player`, `say`, `hide`, `show`, plus `on start`, `on update`, and `on touch` hooks). Legacy JS scripting is also available via the language toggle.
+- **2D HUD & UI Overlay Editor (`UI` Tab):** Drag-and-drop, touch-friendly 16:9 HUD canvas for designing **Health / Progress Bars**, **Score & Timer Labels** (with live `{score}`, `{coins}`, `{coins_total}`, `{health}`, and `{timer}` tokens), **Interactive Buttons** (with built-in game actions or custom LFS scripts on tap), **Glass Panels**, and **Crosshair Reticles**. Includes one-tap HUD presets (*Action RPG*, *FPS Reticle*, *Minimal*), grid snapping, corner resizing, alignment controls, live Play Mode rendering, and project `.json` persistence.
+- **Built-In LFS (Learn Fast Script) Coding Language (`Script` Tab):** Script any 3D object or HUD button in plain English without semicolons or curly braces—learnable in 2–3 days. Includes 6 one-tap templates, a tap-to-insert Quick Guide, line-accurate beginner error messages, `.lfs` import/export, 3D commands (`spin`, `float`, `move`, `goto`, `orbit`, `color`, `glow`, `burst`, `jump_player`, `hide`, `show`, `say`), and live HUD commands (`add_score`, `heal`, `damage`, `set_health`, `set_ui`).
 - **External 3D Model Importing (`.GLB`, `.GLTF`, `.OBJ`):** Import models via the **Explorer upload button**, **bottom `+` quick-add popover**, **Assets shelf**, **Main Menu**, or **drag-and-drop** onto the viewport. Includes companion `.MTL` / `.BIN` / texture loading, auto-centering & grounding, embedded GLB/GLTF animation clip playback, PBR material overrides with one-click reset, and full Undo/Redo/Duplicate support.
 - **High-End PBR & Studio Lighting**: Real-time `MeshPhysicalMaterial`, `ACESFilmicToneMapping`, `2048×2048` `PCFSoftShadowMap`, `RoomEnvironment` reflections, toggleable `UnrealBloomPass`, 7 procedural PBR textures, and 4 studio lighting presets.
-- **Landscape Pro-Studio Workspace**: Explorer & Files dock, interactive 3D ViewCube, Transform Gizmos (`Q/W/E/S`, Local/World space, Grid Snap, Undo/Redo, Duplicate/Delete), Shading Modes (`Rendered`, `Solid`, `Wireframe`, `Normals`), Output console, Asset shelf, Keyframe Timeline, and `.json` / `.glb` export.
-- **Playable 3D Game Mode**: Tap **▶** to spawn an articulated 3D character with 3rd/1st-person camera toggle, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
+- **Playable 3D Game Mode**: Tap **▶** to spawn an articulated 3D character with 3rd/1st-person camera toggle, live custom 2D HUD overlay, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
 
-## Example LFS Script
+## Example LFS Script (3D + 2D HUD)
 
 ```lfs
-# Glows and launches the player when touched
+# Glows, restores HP on the HUD health bar, and awards points on touch
 on update
-    spin 1.2
-    float 0.3, 2.0
+    spin 1.0
+    glow 1.4, "#22c55e"
 end
 
 on touch
-    jump_player 18
-    burst "#fbbf24", 16
-    say "Boosted by {name}!"
+    heal 25
+    add_score 50
+    burst "#22c55e", 16
+    say "Healed! HP is {health}, Score is {score}"
 end
 ```
 

@@ -29,6 +29,7 @@ import {
   updateImportedMaterialProps
 } from './engine/modelImporter.js';
 import { compileLFSScript, LFS_TEMPLATES, LFS_CHEATSHEET } from './engine/lfs.js';
+import { UIOverlayManager } from './engine/uiEditor.js';
 
 initNativeShell();
 
@@ -171,6 +172,93 @@ function showToast(msg) {
   setTimeout(() => el.remove(), 2400);
 }
 
+// ==================== 2D HUD & UI OVERLAY MANAGER ====================
+const uiManager = new UIOverlayManager({
+  onSelect: () => {
+    refreshUILayersList();
+    if (activeWorkspaceMode === 'ui') renderProperties();
+  },
+  onChange: () => {
+    refreshUILayersList();
+    pushUndoState();
+  },
+  onAction: (widget) => {
+    playController.handleHudButtonAction(widget);
+  },
+  onToast: showToast,
+  onLog: logOutput
+});
+
+function refreshUILayersList() {
+  const list = document.getElementById('ui-layers-list');
+  if (!list) return;
+  list.innerHTML = '';
+
+  const iconFor = (t) => {
+    if (t === 'bar') return '▬';
+    if (t === 'label') return 'T';
+    if (t === 'button') return '▣';
+    if (t === 'crosshair') return '✛';
+    return '▢';
+  };
+
+  for (const el of uiManager.elements) {
+    const row = document.createElement('div');
+    row.className = `ui-layer-row${el.id === uiManager.selectedId ? ' selected' : ''}`;
+    row.innerHTML = `
+      <span style="opacity:0.75;width:14px;text-align:center">${iconFor(el.type)}</span>
+      <span class="ui-layer-name">${el.name}</span>
+      <button class="tree-vis" title="Toggle Visibility">${el.visible ? '●' : '○'}</button>
+    `;
+    row.addEventListener('click', (e) => {
+      if (e.target.classList.contains('tree-vis')) {
+        el.visible = !el.visible;
+        uiManager.renderEditorCanvas();
+        refreshUILayersList();
+        if (activeWorkspaceMode === 'ui') renderProperties();
+      } else {
+        uiManager.select(el.id);
+      }
+    });
+    list.appendChild(row);
+  }
+}
+
+function initUIStudioControls() {
+  document.querySelectorAll('[data-ui-add]').forEach((btn) => {
+    btn.addEventListener('click', () => uiManager.addElement(btn.dataset.uiAdd));
+  });
+
+  document.getElementById('ui-preset-select').addEventListener('change', (e) => {
+    if (!e.target.value) return;
+    uiManager.loadPreset(e.target.value, true);
+    e.target.value = '';
+  });
+
+  document.getElementById('ui-btn-snap').addEventListener('click', (e) => {
+    uiManager.snapGrid = !uiManager.snapGrid;
+    e.currentTarget.classList.toggle('sw-primary-btn', uiManager.snapGrid);
+    uiManager.renderEditorCanvas();
+  });
+
+  document.getElementById('ui-btn-dup').addEventListener('click', () => uiManager.duplicateSelected());
+  document.getElementById('ui-btn-del').addEventListener('click', () => uiManager.deleteSelected());
+
+  document.getElementById('ui-chk-runtime').addEventListener('change', (e) => {
+    uiManager.showInPlayMode = e.target.checked;
+    showToast(uiManager.showInPlayMode ? 'Custom HUD enabled in Play Mode' : 'Custom HUD hidden in Play Mode');
+  });
+
+  document.getElementById('ui-btn-test').addEventListener('click', () => {
+    uiManager.showInPlayMode = true;
+    document.getElementById('ui-chk-runtime').checked = true;
+    setWorkspaceMode('home');
+    startPlayMode();
+  });
+
+  document.getElementById('ui-btn-close').addEventListener('click', () => setWorkspaceMode('home'));
+}
+
 // ==================== WORKSPACE MODE & LFS SCRIPT STUDIO ====================
 function validateScriptCode(code, lang = 'lfs') {
   if (!code || !code.trim()) return { ok: true };
@@ -229,8 +317,10 @@ function setWorkspaceMode(mode) {
   });
 
   const isScript = mode === 'script';
-  document.getElementById('viewport-frame').classList.toggle('hidden', isScript);
+  const isUI = mode === 'ui';
+  document.getElementById('viewport-frame').classList.toggle('hidden', isScript || isUI);
   document.getElementById('script-workspace').classList.toggle('hidden', !isScript);
+  document.getElementById('ui-workspace').classList.toggle('hidden', !isUI);
 
   if (isScript) {
     if (!selectedNode || typeof selectedNode === 'string') {
@@ -238,10 +328,16 @@ function setWorkspaceMode(mode) {
       if (firstEditable) selectNode(firstEditable);
     }
     syncScriptWorkspace();
+  } else if (isUI) {
+    uiManager.renderEditorCanvas();
+    refreshUILayersList();
+    renderProperties();
   } else if (mode === 'model') {
     if (activeDrawer !== 'assets') setDrawer('assets');
+    renderProperties();
     setTimeout(handleResize, 30);
   } else {
+    renderProperties();
     setTimeout(handleResize, 30);
   }
 }
@@ -359,6 +455,7 @@ const playController = new PlayModeController({
   scene,
   camera,
   getObjects: () => sceneObjects,
+  uiManager,
   onToast: showToast,
   onStop: () => stopPlayMode(),
   onLog: logOutput
@@ -367,7 +464,7 @@ const playController = new PlayModeController({
 let savedEditorCam = { pos: camera.position.clone(), target: orbit.target.clone() };
 
 function startPlayMode() {
-  if (activeWorkspaceMode === 'script') {
+  if (activeWorkspaceMode === 'script' || activeWorkspaceMode === 'ui') {
     setWorkspaceMode('home');
   }
   if (playController.active) {
@@ -779,13 +876,12 @@ function buildBackyardShowcase() {
     material: { color: '#9ea5af', metalness: 0.05, roughness: 0.78 }
   }, false);
 
-  // Includes a starter LFS script so players can inspect & test LFS right away!
   addObject('firepit', {
     name: 'stone_fire_pit',
     pos: [2.2, 0, 3.8],
     material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 },
     scriptLang: 'lfs',
-    script: `# Starter LFS Script — warms up when the player approaches!
+    script: `# Starter LFS Script — warms up & boosts score when you walk near!
 on start
     lit = false
 end
@@ -796,7 +892,8 @@ on update
         glow ember, "#f97316"
         if not lit
             lit = true
-            say "Campfire lit! Enjoy the warmth."
+            add_score 25
+            say "Campfire lit! +25 score (Total: {score})"
             burst "#f97316", 14
         end
     else
@@ -826,7 +923,7 @@ end`
 
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded architectural studio scene with starter LFS script on stone_fire_pit.');
+  logOutput('Loaded studio scene with starter LFS script & 2D Action RPG HUD.');
 }
 
 function buildEmptyFloor() {
@@ -898,6 +995,10 @@ function selectNode(node) {
 }
 
 function deleteSelected() {
+  if (activeWorkspaceMode === 'ui') {
+    uiManager.deleteSelected();
+    return;
+  }
   const targets = selectedSet.size ? Array.from(selectedSet) : (selectedNode && typeof selectedNode !== 'string' ? [selectedNode] : []);
   if (!targets.length) return showToast('Select a node first');
   selectNode(null);
@@ -917,6 +1018,10 @@ function deleteSelected() {
 }
 
 function duplicateSelected() {
+  if (activeWorkspaceMode === 'ui') {
+    uiManager.duplicateSelected();
+    return;
+  }
   if (!selectedNode || typeof selectedNode === 'string') return showToast('Select a 3D node to duplicate');
   const data = serializeObject(selectedNode);
   data.name = `${data.name}_copy`;
@@ -969,7 +1074,12 @@ function serializeObject(obj) {
 }
 
 function serializeScene() {
-  return { version: 3, worldPreset: worldPresetKey, objects: sceneObjects.map(serializeObject) };
+  return {
+    version: 4,
+    worldPreset: worldPresetKey,
+    ui: uiManager.serialize(),
+    objects: sceneObjects.map(serializeObject)
+  };
 }
 
 function clearScene() {
@@ -984,9 +1094,11 @@ function clearScene() {
 function loadSceneData(data, recordUndo = true) {
   clearScene();
   if (data.worldPreset) applyWorldPreset(data.worldPreset);
+  if (data.ui) uiManager.deserialize(data.ui);
   for (const item of data.objects || []) addObject(item.kind, item, false);
   if (recordUndo) pushUndoState();
   refreshExplorer();
+  refreshUILayersList();
   renderProperties();
   refreshFilesList();
   updateStatusBar();
@@ -1095,6 +1207,7 @@ function refreshFilesList() {
   }));
   const files = [
     ...scriptFiles,
+    { name: 'hud.ui', note: `${uiManager.elements.length} widgets`, isHud: true },
     { name: 'scene.json', note: `${sceneObjects.length} nodes` },
     { name: 'lighting.env', note: SKY_PRESETS[worldPresetKey].name },
     { name: 'export.glb', note: 'GLTF 2.0' },
@@ -1104,9 +1217,10 @@ function refreshFilesList() {
   for (const f of files) {
     const row = document.createElement('div');
     row.className = 'tree-row';
+    const iconColor = f.scriptObj ? 'color:#60a5fa' : f.isHud ? 'color:#4ade80' : '';
     row.innerHTML = `
       <div class="tree-left">
-        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24" style="${f.scriptObj ? 'color:#60a5fa' : ''}"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
+        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24" style="${iconColor}"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
         <span class="tree-name">${f.name}</span>
       </div>
       <span style="font-size:10px;color:var(--dim)">${f.note}</span>
@@ -1115,6 +1229,8 @@ function refreshFilesList() {
       if (f.scriptObj) {
         selectNode(f.scriptObj);
         setWorkspaceMode('script');
+      } else if (f.isHud) {
+        setWorkspaceMode('ui');
       } else if (f.importId) {
         const obj = addObject('imported', { importId: f.importId, sourceFile: f.name, format: f.note }, true);
         selectNode(obj);
@@ -1128,11 +1244,236 @@ function refreshFilesList() {
   }
 }
 
+// ==================== UI WIDGET PROPERTIES PANEL ====================
+function renderUIProperties(body, filter) {
+  const el = uiManager.getSelected();
+  if (!el) {
+    body.innerHTML = `<div class="empty-hint">Select a 2D HUD widget on the canvas or add one from the toolbar.</div>`;
+    return;
+  }
+
+  const show = (kw) => !filter || kw.includes(filter);
+  const redraw = () => {
+    uiManager.renderEditorCanvas();
+    refreshUILayersList();
+  };
+
+  if (show('name layout position size align visible x y width height')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">
+        <span>HUD Widget (${el.type})</span>
+        <label style="font-size:10px;display:inline-flex;align-items:center;gap:3px">
+          <input id="u-vis" type="checkbox" ${el.visible ? 'checked' : ''} /> Show
+        </label>
+      </div>
+      <input id="u-name" type="text" value="${el.name}" />
+      <div class="vec2-grid">
+        <label>Pos%</label>
+        <input id="u-x" type="number" step="1" min="0" max="96" value="${el.x}" />
+        <input id="u-y" type="number" step="1" min="0" max="94" value="${el.y}" />
+      </div>
+      <div class="vec2-grid">
+        <label>Size</label>
+        <input id="u-w" type="number" step="4" min="20" max="560" value="${el.width}" />
+        <input id="u-h" type="number" step="4" min="18" max="260" value="${el.height}" />
+      </div>
+      <div class="align-grid">
+        <button class="chip-btn" data-al="left">Left</button>
+        <button class="chip-btn" data-al="centerX">Center</button>
+        <button class="chip-btn" data-al="right">Right</button>
+        <button class="chip-btn" data-al="top">Top</button>
+        <button class="chip-btn" data-al="centerY">Middle</button>
+        <button class="chip-btn" data-al="bottom">Bottom</button>
+      </div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#u-vis').addEventListener('change', (e) => { el.visible = e.target.checked; redraw(); pushUndoState(); });
+    sec.querySelector('#u-name').addEventListener('change', (e) => { el.name = e.target.value.trim() || el.name; redraw(); pushUndoState(); });
+    sec.querySelector('#u-x').addEventListener('input', (e) => { el.x = Number(e.target.value) || 0; redraw(); });
+    sec.querySelector('#u-y').addEventListener('input', (e) => { el.y = Number(e.target.value) || 0; redraw(); });
+    sec.querySelector('#u-w').addEventListener('input', (e) => { el.width = Math.max(20, Number(e.target.value) || 20); redraw(); });
+    sec.querySelector('#u-h').addEventListener('input', (e) => { el.height = Math.max(18, Number(e.target.value) || 18); redraw(); });
+    sec.querySelectorAll('[data-al]').forEach((b) => {
+      b.addEventListener('click', () => uiManager.alignSelected(b.dataset.al));
+    });
+  }
+
+  if (el.type === 'bar' && show('health bar value max binding label fill progress')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Health / Progress Bar</div>
+      <div class="prop-col">
+        <label>Label Text</label>
+        <input id="ub-lbl" type="text" value="${el.label || ''}" />
+      </div>
+      <div class="prop-col">
+        <label>Data Binding</label>
+        <select id="ub-bind">
+          <option value="health" ${el.binding === 'health' ? 'selected' : ''}>Player Health (Live)</option>
+          <option value="custom" ${el.binding !== 'health' ? 'selected' : ''}>Custom / LFS Controlled</option>
+        </select>
+      </div>
+      <div class="vec2-grid">
+        <label>Val</label>
+        <input id="ub-val" type="number" value="${el.value}" title="Current Value" />
+        <input id="ub-max" type="number" value="${el.max}" title="Max Value" />
+      </div>
+      <div class="prop-row">
+        <label>Show Numbers</label>
+        <input id="ub-show" type="checkbox" ${el.showValue ? 'checked' : ''} />
+      </div>
+      <div class="prop-row">
+        <label>Fill Color</label>
+        <input id="ub-fill" type="color" value="${el.fillColor || '#22c55e'}" />
+      </div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#ub-lbl').addEventListener('input', (e) => { el.label = e.target.value; redraw(); });
+    sec.querySelector('#ub-bind').addEventListener('change', (e) => { el.binding = e.target.value; redraw(); pushUndoState(); });
+    sec.querySelector('#ub-val').addEventListener('input', (e) => { el.value = Number(e.target.value) || 0; redraw(); });
+    sec.querySelector('#ub-max').addEventListener('input', (e) => { el.max = Math.max(1, Number(e.target.value) || 100); redraw(); });
+    sec.querySelector('#ub-show').addEventListener('change', (e) => { el.showValue = e.target.checked; redraw(); });
+    sec.querySelector('#ub-fill').addEventListener('input', (e) => { el.fillColor = e.target.value; redraw(); });
+  }
+
+  if (el.type === 'label' && show('label text score font tokens')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Score / Text Label</div>
+      <div class="prop-col">
+        <label>Text Content</label>
+        <input id="ul-txt" type="text" value="${el.text || ''}" />
+      </div>
+      <div class="token-hint">Live tokens: {score}, {coins}, {coins_total}, {health}, {timer}</div>
+      <div class="prop-col">
+        <label><span>Font Size</span><span>${el.fontSize || 13}px</span></label>
+        <input id="ul-fs" type="range" min="10" max="28" step="1" value="${el.fontSize || 13}" />
+      </div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#ul-txt').addEventListener('input', (e) => { el.text = e.target.value; redraw(); });
+    sec.querySelector('#ul-fs').addEventListener('input', (e) => {
+      el.fontSize = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = `${el.fontSize}px`;
+      redraw();
+    });
+  }
+
+  if (el.type === 'button' && show('button text action click lfs script')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Interactive Button</div>
+      <div class="prop-col">
+        <label>Button Text</label>
+        <input id="ubt-txt" type="text" value="${el.text || ''}" />
+      </div>
+      <div class="prop-col">
+        <label>On Tap / Click Action</label>
+        <select id="ubt-act">
+          <option value="jump" ${el.action === 'jump' ? 'selected' : ''}>Super Jump Boost</option>
+          <option value="add_score" ${el.action === 'add_score' ? 'selected' : ''}>Add +10 Score</option>
+          <option value="heal" ${el.action === 'heal' ? 'selected' : ''}>Heal +20 HP</option>
+          <option value="damage" ${el.action === 'damage' ? 'selected' : ''}>Take -20 HP (Test)</option>
+          <option value="toggle_camera" ${el.action === 'toggle_camera' ? 'selected' : ''}>Toggle 1st / 3rd Cam</option>
+          <option value="respawn" ${el.action === 'respawn' ? 'selected' : ''}>Respawn Player</option>
+          <option value="lfs" ${el.action === 'lfs' ? 'selected' : ''}>Run Custom LFS Code</option>
+        </select>
+      </div>
+      ${el.action === 'lfs' ? `
+        <textarea id="ubt-lfs" class="script-ta" spellcheck="false" placeholder="# Runs when button is tapped\nadd_score 50\njump_player 20">${el.lfsCode || ''}</textarea>
+      ` : ''}
+      <div class="prop-col">
+        <label><span>Font Size</span><span>${el.fontSize || 13}px</span></label>
+        <input id="ubt-fs" type="range" min="10" max="24" step="1" value="${el.fontSize || 13}" />
+      </div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#ubt-txt').addEventListener('input', (e) => { el.text = e.target.value; redraw(); });
+    sec.querySelector('#ubt-act').addEventListener('change', (e) => {
+      el.action = e.target.value;
+      renderProperties();
+      pushUndoState();
+    });
+    const lfsEl = sec.querySelector('#ubt-lfs');
+    if (lfsEl) {
+      lfsEl.addEventListener('change', (e) => { el.lfsCode = e.target.value; pushUndoState(); });
+    }
+    sec.querySelector('#ubt-fs').addEventListener('input', (e) => {
+      el.fontSize = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = `${el.fontSize}px`;
+      redraw();
+    });
+  }
+
+  if (el.type === 'crosshair' && show('crosshair reticle style dot ring')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Crosshair Style</div>
+      <select id="uch-style">
+        <option value="cross" ${el.style === 'cross' ? 'selected' : ''}>Classic Cross (+)</option>
+        <option value="dot" ${el.style === 'dot' ? 'selected' : ''}>Center Dot (•)</option>
+        <option value="ring" ${el.style === 'ring' ? 'selected' : ''}>Aim Ring (○)</option>
+      </select>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#uch-style').addEventListener('change', (e) => { el.style = e.target.value; redraw(); pushUndoState(); });
+  }
+
+  if (show('style color background text opacity radius appearance')) {
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">Appearance</div>
+      ${el.bgColor !== undefined ? `<div class="prop-row"><label>Background</label><input id="us-bg" type="color" value="${el.bgColor}" /></div>` : ''}
+      ${el.textColor !== undefined ? `<div class="prop-row"><label>${el.type === 'crosshair' ? 'Reticle Color' : 'Text Color'}</label><input id="us-tc" type="color" value="${el.textColor}" /></div>` : ''}
+      ${el.borderRadius !== undefined ? `
+        <div class="prop-col">
+          <label><span>Corner Radius</span><span>${el.borderRadius}px</span></label>
+          <input id="us-rad" type="range" min="0" max="40" step="1" value="${el.borderRadius}" />
+        </div>
+      ` : ''}
+      <div class="prop-col">
+        <label><span>Opacity</span><span>${Math.round((el.opacity ?? 1) * 100)}%</span></label>
+        <input id="us-op" type="range" min="0.1" max="1" step="0.05" value="${el.opacity ?? 1}" />
+      </div>
+    `;
+    body.appendChild(sec);
+    const bg = sec.querySelector('#us-bg');
+    if (bg) bg.addEventListener('input', (e) => { el.bgColor = e.target.value; redraw(); });
+    const tc = sec.querySelector('#us-tc');
+    if (tc) tc.addEventListener('input', (e) => { el.textColor = e.target.value; redraw(); });
+    const rad = sec.querySelector('#us-rad');
+    if (rad) {
+      rad.addEventListener('input', (e) => {
+        el.borderRadius = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = `${el.borderRadius}px`;
+        redraw();
+      });
+    }
+    sec.querySelector('#us-op').addEventListener('input', (e) => {
+      el.opacity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = `${Math.round(el.opacity * 100)}%`;
+      redraw();
+    });
+  }
+}
+
 // ==================== PROPERTIES INSPECTOR ====================
 function renderProperties() {
   const body = document.getElementById('props-body');
   const filter = (document.getElementById('props-filter').value || '').toLowerCase();
   body.innerHTML = '';
+
+  if (activeWorkspaceMode === 'ui') {
+    renderUIProperties(body, filter);
+    return;
+  }
 
   const showSection = (keywords) => !filter || keywords.includes(filter);
 
@@ -2034,18 +2375,20 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   else if (e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); }
-  else if (e.key.toLowerCase() === 'q') setTool('select');
-  else if (e.key.toLowerCase() === 'w') setTool('translate');
-  else if (e.key.toLowerCase() === 'e') setTool('rotate');
-  else if (e.key.toLowerCase() === 's') setTool('scale');
-  else if (e.key.toLowerCase() === 'f') focusOnObject(selectedNode);
-  else if (e.key.toLowerCase() === 'i') addKeyframe();
   else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelected();
+  else if (activeWorkspaceMode !== 'ui' && activeWorkspaceMode !== 'script') {
+    if (e.key.toLowerCase() === 'q') setTool('select');
+    else if (e.key.toLowerCase() === 'w') setTool('translate');
+    else if (e.key.toLowerCase() === 'e') setTool('rotate');
+    else if (e.key.toLowerCase() === 's') setTool('scale');
+    else if (e.key.toLowerCase() === 'f') focusOnObject(selectedNode);
+    else if (e.key.toLowerCase() === 'i') addKeyframe();
+  }
 });
 
 // ==================== RESIZE & BOOT ====================
 function handleResize() {
-  if (activeWorkspaceMode === 'script') return;
+  if (activeWorkspaceMode === 'script' || activeWorkspaceMode === 'ui') return;
   const w = Math.max(1, viewportFrame.clientWidth);
   const h = Math.max(1, viewportFrame.clientHeight);
   camera.aspect = w / h;
@@ -2057,10 +2400,12 @@ function handleResize() {
 window.addEventListener('resize', handleResize);
 new ResizeObserver(handleResize).observe(viewportFrame);
 
+initUIStudioControls();
 initScriptStudioUI();
 populateAssetsShelf();
 applyQualityLevel(2);
 buildBackyardShowcase();
+refreshUILayersList();
 refreshFilesList();
 handleResize();
 
@@ -2095,9 +2440,11 @@ function animate() {
     }
   }
 
+  const viewportVisible = activeWorkspaceMode !== 'script' && activeWorkspaceMode !== 'ui';
+
   if (playController.active) {
     playController.update(dt);
-  } else if (activeWorkspaceMode !== 'script') {
+  } else if (viewportVisible) {
     orbit.update();
     if (tlPlaying) {
       tlTime += dt;
@@ -2114,7 +2461,7 @@ function animate() {
     }
   }
 
-  if (activeWorkspaceMode !== 'script') {
+  if (viewportVisible) {
     if (bloomEnabled && shadingMode === 'rendered') {
       composer.render();
     } else {
