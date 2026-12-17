@@ -30,6 +30,7 @@ import {
 } from './engine/modelImporter.js';
 import { compileLFSScript, LFS_TEMPLATES, LFS_CHEATSHEET } from './engine/lfs.js';
 import { UIOverlayManager } from './engine/uiEditor.js';
+import { CodeEditorController } from './engine/codeEditor.js';
 
 initNativeShell();
 
@@ -132,6 +133,7 @@ let snapEnabled = false;
 let envExpanded = true;
 let activeDrawer = null;
 let qualityIndex = 2;
+let scriptEditor = null;
 
 const QUALITY_LEVELS = [
   { label: 'Low', dpr: 1, shadows: false, shadowSize: 512 },
@@ -283,8 +285,6 @@ function getScriptTargetObject() {
 
 function syncScriptWorkspace() {
   const sel = document.getElementById('sw-node-select');
-  const editor = document.getElementById('sw-editor');
-  const errBox = document.getElementById('sw-error');
 
   sel.innerHTML = '';
   for (const obj of sceneObjects) {
@@ -297,8 +297,7 @@ function syncScriptWorkspace() {
 
   const target = getScriptTargetObject();
   if (!target) {
-    editor.value = '';
-    errBox.classList.add('hidden');
+    if (scriptEditor) scriptEditor.setValue('', 'lfs');
     return;
   }
 
@@ -306,8 +305,9 @@ function syncScriptWorkspace() {
   const lang = target.userData.scriptLang || 'lfs';
   document.getElementById('sw-lang-lfs').classList.toggle('active', lang === 'lfs');
   document.getElementById('sw-lang-js').classList.toggle('active', lang === 'js');
-  editor.value = target.userData.script || '';
-  errBox.classList.add('hidden');
+  if (scriptEditor) {
+    scriptEditor.setValue(target.userData.script || '', lang);
+  }
 }
 
 function setWorkspaceMode(mode) {
@@ -343,6 +343,18 @@ function setWorkspaceMode(mode) {
 }
 
 function initScriptStudioUI() {
+  scriptEditor = new CodeEditorController({
+    textarea: document.getElementById('sw-editor'),
+    highlightPre: document.getElementById('sw-highlight'),
+    highlightCodeEl: document.getElementById('sw-highlight-code'),
+    gutterEl: document.getElementById('sw-gutter'),
+    cursorPosEl: document.getElementById('sw-cursor-pos'),
+    lineCountEl: document.getElementById('sw-line-count'),
+    liveStatusEl: document.getElementById('sw-live-status'),
+    errorBoxEl: document.getElementById('sw-error'),
+    onValidate: (code, lang) => validateScriptCode(code, lang)
+  });
+
   const tplWrap = document.getElementById('sw-templates');
   tplWrap.innerHTML = '';
   for (const tpl of LFS_TEMPLATES) {
@@ -373,10 +385,8 @@ function initScriptStudioUI() {
     row.title = 'Tap to insert snippet into editor';
     row.innerHTML = `<div class="cs-code">${syntax}</div><div class="cs-desc">${desc}</div>`;
     row.addEventListener('click', () => {
-      const ta = document.getElementById('sw-editor');
       const insert = syntax.includes('...') ? syntax.replace('...', '\n    # code here\n') : syntax;
-      ta.value = ta.value ? `${ta.value.trimEnd()}\n${insert}` : insert;
-      ta.focus();
+      scriptEditor.insertAtCursor(insert);
     });
     csWrap.appendChild(row);
   }
@@ -390,7 +400,9 @@ function initScriptStudioUI() {
     const target = getScriptTargetObject();
     if (!target) return;
     target.userData.scriptLang = lang;
-    syncScriptWorkspace();
+    document.getElementById('sw-lang-lfs').classList.toggle('active', lang === 'lfs');
+    document.getElementById('sw-lang-js').classList.toggle('active', lang === 'js');
+    scriptEditor.setLanguage(lang);
     renderProperties();
   };
   document.getElementById('sw-lang-lfs').addEventListener('click', () => switchLang('lfs'));
@@ -399,18 +411,16 @@ function initScriptStudioUI() {
   const saveFromStudio = () => {
     const target = getScriptTargetObject();
     if (!target) return false;
-    const code = document.getElementById('sw-editor').value;
+    const code = scriptEditor.getValue();
     const lang = target.userData.scriptLang || 'lfs';
-    const errBox = document.getElementById('sw-error');
     const res = validateScriptCode(code, lang);
     if (!res.ok) {
-      errBox.textContent = res.error;
-      errBox.classList.remove('hidden');
+      scriptEditor.setError(res.error);
       document.getElementById('sb-script-status').textContent = `${lang.toUpperCase()} ERR`;
       logOutput(`${lang.toUpperCase()} error on ${target.name}: ${res.error}`);
       return false;
     }
-    errBox.classList.add('hidden');
+    scriptEditor.setError(null);
     target.userData.script = code;
     document.getElementById('sb-script-status').textContent = 'main.lfs OK';
     pushUndoState();
@@ -432,9 +442,8 @@ function initScriptStudioUI() {
   document.getElementById('sw-clear').addEventListener('click', () => {
     const target = getScriptTargetObject();
     if (!target) return;
-    document.getElementById('sw-editor').value = '';
-    document.getElementById('sw-error').classList.add('hidden');
     target.userData.script = '';
+    scriptEditor.setValue('', target.userData.scriptLang || 'lfs');
     refreshExplorer();
     renderProperties();
     refreshFilesList();
@@ -442,7 +451,7 @@ function initScriptStudioUI() {
   document.getElementById('sw-export-lfs').addEventListener('click', () => {
     const target = getScriptTargetObject();
     if (!target) return;
-    const code = document.getElementById('sw-editor').value || '';
+    const code = scriptEditor.getValue() || '';
     const ext = (target.userData.scriptLang || 'lfs') === 'js' ? 'js' : 'lfs';
     downloadBlob(new Blob([code], { type: 'text/plain' }), `${target.name}.${ext}`);
     showToast(`Exported ${target.name}.${ext}`);
@@ -2161,9 +2170,7 @@ document.getElementById('lfs-import-input').addEventListener('change', async (e)
   selectNode(target);
   setWorkspaceMode('script');
   if (!res.ok) {
-    const errBox = document.getElementById('sw-error');
-    errBox.textContent = res.error;
-    errBox.classList.remove('hidden');
+    scriptEditor.setError(res.error);
   } else {
     showToast(`Imported ${f.name} onto ${target.name}`);
   }

@@ -300,13 +300,11 @@
           </div>
 
           <div class="ui-editor-main">
-            <!-- Left Layers Sidebar -->
             <aside class="ui-layers-pane">
               <div class="sw-docs-title">HUD Layers</div>
               <div id="ui-layers-list" class="ui-layers-list"></div>
             </aside>
 
-            <!-- Interactive 16:9 2D Overlay Stage -->
             <div class="ui-stage-wrap">
               <div id="ui-canvas-stage" class="ui-canvas-stage grid-on"></div>
             </div>
@@ -340,12 +338,28 @@
 
           <div class="sw-main">
             <div class="sw-editor-pane">
-              <textarea
-                id="sw-editor"
-                class="sw-code-input"
-                spellcheck="false"
-                placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
-              ></textarea>
+              <div class="sw-editor-shell">
+                <div id="sw-gutter" class="sw-gutter" aria-hidden="true"></div>
+                <div class="sw-code-stack">
+                  <pre id="sw-highlight" class="sw-highlight" aria-hidden="true"><code id="sw-highlight-code"></code></pre>
+                  <textarea
+                    id="sw-editor"
+                    class="sw-code-input"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocomplete="off"
+                    autocorrect="off"
+                    wrap="off"
+                    placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
+                  ></textarea>
+                </div>
+              </div>
+              <div class="sw-statusbar">
+                <span id="sw-cursor-pos">Ln 1, Col 1</span>
+                <span class="sb-sep">•</span>
+                <span id="sw-line-count">1 line</span>
+                <span id="sw-live-status" class="sw-status-ok">LFS Ready</span>
+              </div>
               <div id="sw-error" class="sw-error hidden"></div>
             </div>
 
