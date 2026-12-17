@@ -31,10 +31,10 @@ import {
 import { compileLFSScript, LFS_TEMPLATES, LFS_CHEATSHEET } from './engine/lfs.js';
 import { UIOverlayManager } from './engine/uiEditor.js';
 import { CodeEditorController } from './engine/codeEditor.js';
+import { AudioEngine, BUILTIN_SOUNDS } from './engine/audioEngine.js';
 
 initNativeShell();
 
-// Global error guard so runtime errors are always surfaced visibly instead of silently freezing UI
 window.addEventListener('error', (ev) => {
   const wrap = document.getElementById('toast-container');
   if (wrap) {
@@ -48,6 +48,9 @@ window.addEventListener('error', (ev) => {
 
 const canvas = document.getElementById('viewport-canvas');
 const viewportFrame = document.getElementById('viewport-frame');
+
+// ==================== AUDIO ENGINE ====================
+const audioEngine = new AudioEngine();
 
 // ==================== RENDERER & SCENE ====================
 const renderer = new THREE.WebGLRenderer({
@@ -189,6 +192,126 @@ function showToast(msg) {
   el.textContent = msg;
   wrap.appendChild(el);
   setTimeout(() => el.remove(), 2400);
+}
+
+// ==================== AUDIO LIBRARY DRAWER & IMPORTING ====================
+const SVG_VOL_ON = `<svg class="ic" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>`;
+const SVG_VOL_OFF = `<svg class="ic" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+
+function syncMuteButton() {
+  const btn = document.getElementById('btn-mute');
+  if (!btn) return;
+  const muted = audioEngine.isMuted();
+  btn.classList.toggle('muted', muted);
+  btn.innerHTML = muted ? SVG_VOL_OFF : SVG_VOL_ON;
+  btn.title = muted ? 'Unmute Audio' : 'Mute Audio';
+}
+
+function triggerAudioFilePicker() {
+  closePopovers();
+  document.getElementById('audio-import-input').click();
+}
+
+async function handleAudioImport(fileList) {
+  try {
+    showToast('Decoding audio...');
+    const entries = await audioEngine.importAudioFiles(fileList);
+    if (!entries.length) return;
+    populateAudioDrawer();
+    refreshFilesList();
+    if (activeWorkspaceMode === 'ui') renderProperties();
+    const last = entries[entries.length - 1];
+    audioEngine.playSound(last.name, 0.85);
+    hapticImpact('light');
+    for (const e of entries) {
+      logOutput(`Imported audio "${e.name}" (${e.duration.toFixed(1)}s) — use play_sound "${e.name}" in LFS.`);
+    }
+    showToast(`Imported audio: ${last.name}`);
+  } catch (err) {
+    logOutput(`Audio import failed: ${err.message}`);
+    showToast(`Audio import failed: ${err.message}`);
+  }
+}
+
+function populateAudioDrawer() {
+  const wrap = document.getElementById('drawer-audio');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  const bar = document.createElement('div');
+  bar.className = 'audio-toolbar';
+  bar.innerHTML = `
+    <button id="aud-import-btn" class="asset-card import-card" style="padding:4px 9px;font-size:11px">⬆ Import Audio (.mp3/.wav/.ogg)</button>
+    <button id="aud-stop-btn" class="pill-btn sm-btn">■ Stop All</button>
+    <label class="audio-vol-wrap">
+      <span>Vol</span>
+      <input id="aud-vol" type="range" min="0" max="1" step="0.05" value="${audioEngine.getMasterVolume()}" />
+      <span id="aud-vol-lbl">${Math.round(audioEngine.getMasterVolume() * 100)}%</span>
+    </label>
+  `;
+  wrap.appendChild(bar);
+
+  bar.querySelector('#aud-import-btn').addEventListener('click', triggerAudioFilePicker);
+  bar.querySelector('#aud-stop-btn').addEventListener('click', () => {
+    audioEngine.stopAll();
+    showToast('Stopped active audio');
+  });
+  bar.querySelector('#aud-vol').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    audioEngine.setMasterVolume(v);
+    if (audioEngine.isMuted() && v > 0) {
+      audioEngine.setMuted(false);
+      syncMuteButton();
+    }
+    bar.querySelector('#aud-vol-lbl').textContent = `${Math.round(v * 100)}%`;
+  });
+
+  const chips = document.createElement('div');
+  chips.className = 'audio-chips-wrap';
+
+  // Custom imported sounds first
+  for (const snd of audioEngine.getCustomSoundsList()) {
+    const chip = document.createElement('div');
+    chip.className = 'sound-chip custom';
+    chip.title = `Tap to preview • LFS: play_sound "${snd.name}"`;
+    chip.innerHTML = `
+      <span>♫ ${snd.name}</span>
+      <span class="snd-meta">${snd.duration.toFixed(1)}s</span>
+      <button class="snd-del" title="Remove sound">×</button>
+    `;
+    chip.addEventListener('click', (e) => {
+      if (e.target.classList.contains('snd-del')) {
+        audioEngine.removeCustomSound(snd.name);
+        populateAudioDrawer();
+        refreshFilesList();
+        return;
+      }
+      audioEngine.playSound(snd.name, 0.9);
+      if (activeWorkspaceMode === 'script' && scriptEditor) {
+        scriptEditor.insertAtCursor(`play_sound "${snd.name}"`);
+      } else {
+        showToast(`Playing "${snd.name}" — LFS: play_sound "${snd.name}"`);
+      }
+    });
+    chips.appendChild(chip);
+  }
+
+  // Built-in Web Audio synth presets
+  for (const s of BUILTIN_SOUNDS) {
+    const chip = document.createElement('button');
+    chip.className = 'sound-chip';
+    chip.title = `${s.desc} • LFS: play_sound "${s.id}"`;
+    chip.innerHTML = `<span>▶ ${s.label}</span><span class="snd-meta">"${s.id}"</span>`;
+    chip.addEventListener('click', () => {
+      audioEngine.playSound(s.id, 0.9);
+      if (activeWorkspaceMode === 'script' && scriptEditor) {
+        scriptEditor.insertAtCursor(`play_sound "${s.id}"`);
+      }
+    });
+    chips.appendChild(chip);
+  }
+
+  wrap.appendChild(chips);
 }
 
 // ==================== 2D HUD & UI OVERLAY MANAGER ====================
@@ -482,6 +605,7 @@ const playController = new PlayModeController({
   camera,
   getObjects: () => sceneObjects,
   uiManager,
+  audioEngine,
   onToast: showToast,
   onStop: () => stopPlayMode(),
   onLog: logOutput
@@ -908,7 +1032,7 @@ function buildBackyardShowcase() {
     pos: [2.2, 0, 3.8],
     material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 },
     scriptLang: 'lfs',
-    script: `# Starter LFS Script — warms up & boosts score when you walk near!
+    script: `# Starter LFS Script — warms up, chimes & boosts score when you walk near!
 on start
     lit = false
 end
@@ -919,6 +1043,7 @@ on update
         glow ember, "#f97316"
         if not lit
             lit = true
+            play_sound "chime"
             add_score 25
             say "Campfire lit! +25 score (Total: {score})"
             burst "#f97316", 14
@@ -950,7 +1075,7 @@ end`
 
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded studio scene with starter LFS script & 2D Action RPG HUD.');
+  logOutput('Loaded studio scene with Web Audio SFX, LFS script & 2D Action RPG HUD.');
 }
 
 function buildEmptyFloor() {
@@ -1157,6 +1282,7 @@ const SVG_GLOBE = `<svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12
 const SVG_SUN = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#f59e0b"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
 const SVG_CUBE = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#60a5fa"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>`;
 const SVG_MODEL = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#fbbf24"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/><line x1="12" y1="22" x2="12" y2="15.5"/><polyline points="22 8.5 12 15.5 2 8.5"/></svg>`;
+const SVG_AUDIO = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#c084fc"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
 
 function refreshExplorer() {
   const tree = document.getElementById('explorer-tree');
@@ -1232,22 +1358,33 @@ function refreshFilesList() {
     note: a.format,
     importId: a.importId
   }));
+  const audioFiles = audioEngine.getCustomSoundsList().map((a) => ({
+    name: a.filename,
+    note: `${a.duration.toFixed(1)}s`,
+    audioName: a.name
+  }));
   const files = [
     ...scriptFiles,
     { name: 'hud.ui', note: `${uiManager.elements.length} widgets`, isHud: true },
     { name: 'scene.json', note: `${sceneObjects.length} nodes` },
     { name: 'lighting.env', note: SKY_PRESETS[worldPresetKey].name },
     { name: 'export.glb', note: 'GLTF 2.0' },
-    ...importedFiles
+    ...importedFiles,
+    ...audioFiles
   ];
   list.innerHTML = '';
   for (const f of files) {
     const row = document.createElement('div');
     row.className = 'tree-row';
     const iconColor = f.scriptObj ? 'color:#60a5fa' : f.isHud ? 'color:#4ade80' : '';
+    const iconSvg = f.importId
+      ? SVG_MODEL
+      : f.audioName
+        ? SVG_AUDIO
+        : `<svg class="ic sm" viewBox="0 0 24 24" style="${iconColor}"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`;
     row.innerHTML = `
       <div class="tree-left">
-        ${f.importId ? SVG_MODEL : `<svg class="ic sm" viewBox="0 0 24 24" style="${iconColor}"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`}
+        ${iconSvg}
         <span class="tree-name">${f.name}</span>
       </div>
       <span style="font-size:10px;color:var(--dim)">${f.note}</span>
@@ -1258,6 +1395,9 @@ function refreshFilesList() {
         setWorkspaceMode('script');
       } else if (f.isHud) {
         setWorkspaceMode('ui');
+      } else if (f.audioName) {
+        audioEngine.playSound(f.audioName, 0.9);
+        showToast(`Playing "${f.audioName}"`);
       } else if (f.importId) {
         const obj = addObject('imported', { importId: f.importId, sourceFile: f.name, format: f.note }, true);
         selectNode(obj);
@@ -1390,9 +1530,14 @@ function renderUIProperties(body, filter) {
     });
   }
 
-  if (el.type === 'button' && show('button text action click lfs script')) {
+  if (el.type === 'button' && show('button text action click lfs script sound audio')) {
     const sec = document.createElement('div');
     sec.className = 'prop-section';
+    const soundNames = audioEngine.getAllSoundNames();
+    const chosenSnd = el.soundName || 'chime';
+    const soundOpts = soundNames
+      .map((s) => `<option value="${s}" ${s === chosenSnd ? 'selected' : ''}>${s}</option>`)
+      .join('');
     sec.innerHTML = `
       <div class="prop-section-title">Interactive Button</div>
       <div class="prop-col">
@@ -1406,13 +1551,20 @@ function renderUIProperties(body, filter) {
           <option value="add_score" ${el.action === 'add_score' ? 'selected' : ''}>Add +10 Score</option>
           <option value="heal" ${el.action === 'heal' ? 'selected' : ''}>Heal +20 HP</option>
           <option value="damage" ${el.action === 'damage' ? 'selected' : ''}>Take -20 HP (Test)</option>
+          <option value="play_sound" ${el.action === 'play_sound' ? 'selected' : ''}>Play Sound Effect</option>
           <option value="toggle_camera" ${el.action === 'toggle_camera' ? 'selected' : ''}>Toggle 1st / 3rd Cam</option>
           <option value="respawn" ${el.action === 'respawn' ? 'selected' : ''}>Respawn Player</option>
           <option value="lfs" ${el.action === 'lfs' ? 'selected' : ''}>Run Custom LFS Code</option>
         </select>
       </div>
+      ${el.action === 'play_sound' ? `
+        <div class="prop-row">
+          <select id="ubt-snd" style="flex:1">${soundOpts}</select>
+          <button id="ubt-snd-test" class="chip-btn">▶ Test</button>
+        </div>
+      ` : ''}
       ${el.action === 'lfs' ? `
-        <textarea id="ubt-lfs" class="script-ta" spellcheck="false" placeholder="# Runs when button is tapped\nadd_score 50\njump_player 20">${el.lfsCode || ''}</textarea>
+        <textarea id="ubt-lfs" class="script-ta" spellcheck="false" placeholder="# Runs when button is tapped\nplay_sound &quot;laser&quot;\nadd_score 50">${el.lfsCode || ''}</textarea>
       ` : ''}
       <div class="prop-col">
         <label><span>Font Size</span><span>${el.fontSize || 13}px</span></label>
@@ -1423,9 +1575,15 @@ function renderUIProperties(body, filter) {
     sec.querySelector('#ubt-txt').addEventListener('input', (e) => { el.text = e.target.value; redraw(); });
     sec.querySelector('#ubt-act').addEventListener('change', (e) => {
       el.action = e.target.value;
+      if (el.action === 'play_sound' && !el.soundName) el.soundName = 'chime';
       renderProperties();
       pushUndoState();
     });
+    const sndSel = sec.querySelector('#ubt-snd');
+    if (sndSel) {
+      sndSel.addEventListener('change', (e) => { el.soundName = e.target.value; pushUndoState(); });
+      sec.querySelector('#ubt-snd-test').addEventListener('click', () => audioEngine.playSound(el.soundName || 'chime', 0.9));
+    }
     const lfsEl = sec.querySelector('#ubt-lfs');
     if (lfsEl) {
       lfsEl.addEventListener('change', (e) => { el.lfsCode = e.target.value; pushUndoState(); });
@@ -1770,7 +1928,7 @@ function renderProperties() {
     });
   }
 
-  if (showSection('script lfs code javascript behavior programming')) {
+  if (showSection('script lfs code javascript behavior programming sound')) {
     const lang = obj.userData.scriptLang || 'lfs';
     const sec = document.createElement('div');
     sec.className = 'prop-section';
@@ -1846,7 +2004,7 @@ function renderProperties() {
   }
 }
 
-// ==================== ASSETS SHELF & TIMELINE ====================
+// ==================== ASSETS SHELF & DRAWERS ====================
 function populateAssetsShelf() {
   const wrap = document.getElementById('drawer-assets');
   wrap.innerHTML = '';
@@ -1913,14 +2071,22 @@ function setDrawer(name) {
   } else {
     activeDrawer = name;
     drawer.classList.remove('hidden');
-    document.getElementById('drawer-title').textContent =
-      name === 'output' ? 'Output Console' : name === 'assets' ? 'Asset Library' : 'Keyframe Timeline';
+    const titles = {
+      output: 'Output Console',
+      assets: 'Asset Library',
+      audio: 'Audio & Synth SFX Library',
+      timeline: 'Keyframe Timeline'
+    };
+    document.getElementById('drawer-title').textContent = titles[name] || 'Output';
     document.getElementById('drawer-output').classList.toggle('hidden', name !== 'output');
     document.getElementById('drawer-assets').classList.toggle('hidden', name !== 'assets');
+    document.getElementById('drawer-audio').classList.toggle('hidden', name !== 'audio');
     document.getElementById('drawer-timeline').classList.toggle('hidden', name !== 'timeline');
+    if (name === 'audio') populateAudioDrawer();
   }
   document.getElementById('sb-btn-output').classList.toggle('active', activeDrawer === 'output');
   document.getElementById('sb-btn-assets').classList.toggle('active', activeDrawer === 'assets');
+  document.getElementById('sb-btn-audio').classList.toggle('active', activeDrawer === 'audio');
   document.getElementById('sb-btn-timeline').classList.toggle('active', activeDrawer === 'timeline');
   setTimeout(handleResize, 30);
 }
@@ -2080,9 +2246,13 @@ viewportFrame.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   dropOverlay.classList.add('hidden');
-  if (e.dataTransfer?.files?.length) {
-    handleModelImport(e.dataTransfer.files);
-  }
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (!files.length) return;
+  const audioExts = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac']);
+  const audioDropped = files.filter((f) => audioExts.has(f.name.split('.').pop()?.toLowerCase() || ''));
+  const otherDropped = files.filter((f) => !audioExts.has(f.name.split('.').pop()?.toLowerCase() || ''));
+  if (audioDropped.length) handleAudioImport(audioDropped);
+  if (otherDropped.length) handleModelImport(otherDropped);
 });
 
 // ==================== SAVE / EXPORT ====================
@@ -2135,6 +2305,12 @@ function closePopovers() {
 }
 window.addEventListener('click', closePopovers);
 
+document.getElementById('btn-mute').addEventListener('click', () => {
+  const muted = audioEngine.toggleMute();
+  syncMuteButton();
+  showToast(muted ? 'Audio Muted' : 'Audio Unmuted');
+});
+
 document.getElementById('btn-main-menu').addEventListener('click', (e) => {
   e.stopPropagation();
   const dd = document.getElementById('main-menu-dd');
@@ -2161,11 +2337,12 @@ document.getElementById('btn-exp-add').addEventListener('click', (e) => {
   document.getElementById('quick-add-menu').classList.toggle('hidden');
 });
 
-// Model & LFS import triggers
+// Model, Audio & LFS import triggers
 document.getElementById('menu-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-pop-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-exp-import').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-files-import').addEventListener('click', triggerModelFilePicker);
+document.getElementById('menu-import-audio').addEventListener('click', triggerAudioFilePicker);
 document.getElementById('menu-import-lfs').addEventListener('click', () => {
   closePopovers();
   document.getElementById('lfs-import-input').click();
@@ -2173,6 +2350,11 @@ document.getElementById('menu-import-lfs').addEventListener('click', () => {
 
 document.getElementById('model-import-input').addEventListener('change', (e) => {
   if (e.target.files?.length) handleModelImport(e.target.files);
+  e.target.value = '';
+});
+
+document.getElementById('audio-import-input').addEventListener('change', (e) => {
+  if (e.target.files?.length) handleAudioImport(e.target.files);
   e.target.value = '';
 });
 
@@ -2299,6 +2481,7 @@ document.getElementById('sb-btn-properties').addEventListener('click', () => {
 });
 document.getElementById('sb-btn-output').addEventListener('click', () => setDrawer('output'));
 document.getElementById('sb-btn-assets').addEventListener('click', () => setDrawer('assets'));
+document.getElementById('sb-btn-audio').addEventListener('click', () => setDrawer('audio'));
 document.getElementById('sb-btn-timeline').addEventListener('click', () => setDrawer('timeline'));
 document.getElementById('btn-close-drawer').addEventListener('click', () => setDrawer(activeDrawer));
 
@@ -2425,9 +2608,11 @@ function handleResize() {
 window.addEventListener('resize', handleResize);
 new ResizeObserver(handleResize).observe(viewportFrame);
 
+syncMuteButton();
 initUIStudioControls();
 initScriptStudioUI();
 populateAssetsShelf();
+populateAudioDrawer();
 applyQualityLevel(2);
 buildBackyardShowcase();
 refreshUILayersList();

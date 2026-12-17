@@ -60,6 +60,9 @@
 
       <div class="tb-right">
         <span id="top-fps" class="fps-readout">60 fps</span>
+        <button id="btn-mute" class="ic-btn" title="Toggle Audio Mute">
+          <svg class="ic" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
+        </button>
         <button id="btn-main-menu" class="ic-btn" title="Studio Menu">
           <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
         </button>
@@ -74,6 +77,7 @@
       <div class="menu-sep"></div>
       <div class="menu-label">Import / Export</div>
       <button id="menu-import-model" class="menu-highlight">Import 3D Model (.glb / .gltf / .obj)</button>
+      <button id="menu-import-audio">Import Audio (.mp3 / .wav / .ogg)</button>
       <button id="menu-import-lfs">Import LFS Script (.lfs)</button>
       <button id="menu-save-json">Save Project (.json)</button>
       <button id="menu-load-json">Open Project (.json)</button>
@@ -87,6 +91,7 @@
     </div>
     <input id="file-import-input" type="file" accept=".json" class="hidden" />
     <input id="model-import-input" type="file" accept=".glb,.gltf,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp" multiple class="hidden" />
+    <input id="audio-import-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" multiple class="hidden" />
     <input id="lfs-import-input" type="file" accept=".lfs,.txt" class="hidden" />
 
     <!-- QUICK ADD POPOVER (ABOVE + BUTTON) -->
@@ -177,8 +182,8 @@
           <div id="drop-overlay" class="drop-overlay hidden">
             <div class="drop-card">
               <svg class="ic lg" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>
-              <strong>Drop 3D Model to Import</strong>
-              <span>Supports .GLB, .GLTF (+ .bin/textures), and .OBJ (+ .mtl)</span>
+              <strong>Drop 3D Model or Audio File</strong>
+              <span>Supports .GLB, .GLTF, .OBJ (+ .mtl) &amp; .MP3, .WAV, .OGG</span>
             </div>
           </div>
 
@@ -245,7 +250,6 @@
 
           <!-- PLAY MODE OVERLAY HUD -->
           <div id="play-hud" class="hidden">
-            <!-- USER-DESIGNED 2D HUD OVERLAY LAYER -->
             <div id="custom-hud-layer" class="custom-hud-layer hidden"></div>
 
             <div class="play-top-hud">
@@ -350,7 +354,7 @@
                     autocomplete="off"
                     autocorrect="off"
                     wrap="off"
-                    placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
+                    placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    play_sound &quot;bounce&quot;&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
                   ></textarea>
                 </div>
               </div>
@@ -370,7 +374,7 @@
           </div>
         </section>
 
-        <!-- COLLAPSIBLE BOTTOM DRAWER (OUTPUT / ASSETS / TIMELINE) -->
+        <!-- COLLAPSIBLE BOTTOM DRAWER (OUTPUT / ASSETS / AUDIO / TIMELINE) -->
         <section id="bottom-drawer" class="hidden">
           <div class="drawer-header">
             <span id="drawer-title">Output</span>
@@ -378,6 +382,7 @@
           </div>
           <div id="drawer-output" class="drawer-body hidden"></div>
           <div id="drawer-assets" class="drawer-body assets-grid hidden"></div>
+          <div id="drawer-audio" class="drawer-body audio-drawer hidden"></div>
           <div id="drawer-timeline" class="drawer-body timeline-body hidden">
             <div class="tl-controls">
               <button id="tl-play" class="pill-btn sm-btn">▶ Play</button>
@@ -433,6 +438,7 @@
           <button id="sb-btn-properties" class="sb-pill active">Properties</button>
           <button id="sb-btn-output" class="sb-pill">Output</button>
           <button id="sb-btn-assets" class="sb-pill">Assets</button>
+          <button id="sb-btn-audio" class="sb-pill">Audio</button>
           <button id="sb-btn-timeline" class="sb-pill">Timeline</button>
         </div>
       </div>
