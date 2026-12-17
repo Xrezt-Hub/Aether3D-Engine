@@ -75,6 +75,7 @@
       <button id="menu-build-game" class="menu-build-btn">▶ Build Standalone Game (.html)</button>
       <div class="menu-sep"></div>
       <div class="menu-label">Scene</div>
+      <button id="menu-interior-foyer" class="menu-highlight">Load Modern House Foyer (Realism)</button>
       <button id="menu-showcase">Load Backyard Deck Showcase</button>
       <button id="menu-empty">New Empty Studio Floor</button>
       <div class="menu-sep"></div>
@@ -96,6 +97,7 @@
     <input id="model-import-input" type="file" accept=".glb,.gltf,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp" multiple class="hidden" />
     <input id="audio-import-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" multiple class="hidden" />
     <input id="lfs-import-input" type="file" accept=".lfs,.txt" class="hidden" />
+    <input id="tex-import-input" type="file" accept="image/*,.png,.jpg,.jpeg,.webp" class="hidden" />
 
     <!-- BUILD STANDALONE GAME MODAL -->
     <div id="build-game-modal" class="studio-modal-backdrop hidden">
@@ -139,6 +141,10 @@
       <div class="menu-label">External 3D Model</div>
       <button id="btn-pop-import-model" class="menu-highlight">⬆ Import .GLB / .GLTF / .OBJ...</button>
       <div class="menu-sep"></div>
+      <div class="menu-label">Lighting</div>
+      <button data-add="pointLight">💡 Point Light</button>
+      <button data-add="spotLight">🔦 Spot Light</button>
+      <div class="menu-sep"></div>
       <div class="menu-label">Particle VFX</div>
       <button data-add="fxFire">🔥 Fire Emitter</button>
       <button data-add="fxSmoke">💨 Smoke Emitter</button>
@@ -157,6 +163,7 @@
       <button data-add="plane">Floor Plane</button>
       <div class="menu-sep"></div>
       <div class="menu-label">Architectural &amp; Game</div>
+      <button data-add="foyer">Modern House Foyer</button>
       <button data-add="deck">Pergola Deck</button>
       <button data-add="firepit">Stone Fire Pit</button>
       <button data-add="chair">Adirondack Chair</button>
@@ -164,7 +171,6 @@
       <button data-add="coin">Collectible Coin</button>
       <button data-add="movingPlatform">Moving Platform</button>
       <button data-add="crate">Pushable Crate</button>
-      <button data-add="pointLight">Point Light</button>
     </div>
 
     <!-- MAIN 3-COLUMN STUDIO WORKSPACE -->
@@ -285,7 +291,7 @@
             <button id="btn-del" title="Delete Selected (Del)">
               <svg class="ic" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
             </button>
-            <button id="btn-quick-add" class="add-circle-btn" title="Add Object / VFX / Import Model">
+            <button id="btn-quick-add" class="add-circle-btn" title="Add Object / Light / VFX / Import Model">
               <svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
             <button id="btn-dup" title="Duplicate Selected (Shift+D)">
@@ -377,8 +383,8 @@
             <div class="sw-actions">
               <button id="sw-export-lfs" class="pill-btn sm-btn" title="Download .lfs file">Export .lfs</button>
               <button id="sw-clear" class="pill-btn sm-btn">Clear</button>
-              <button id="sw-apply" class="pill-btn sm-btn sw-primary-btn">Validate & Save</button>
-              <button id="sw-run" class="pill-btn sm-btn sw-run-btn">▶ Save & Play</button>
+              <button id="sw-apply" class="pill-btn sm-btn sw-primary-btn">Validate &amp; Save</button>
+              <button id="sw-run" class="pill-btn sm-btn sw-run-btn">▶ Save &amp; Play</button>
               <button id="sw-close" class="close-btn" title="Back to 3D Viewport">×</button>
             </div>
           </div>
@@ -492,6 +498,8 @@
       </div>
 
       <div class="sb-right">
+        <span id="sb-calls">0 calls</span>
+        <span class="sb-sep">|</span>
         <span id="sb-tris">0 tris</span>
         <span class="sb-sep">|</span>
         <span id="sb-backend">WebGL2 PBR</span>

@@ -10,14 +10,19 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
 import { initNativeShell, hapticImpact } from './engine/mobileBridge.js';
-import { TEXTURE_NAMES, getProceduralTextureSet } from './engine/proceduralTextures.js';
+import {
+  getAllTextureOptions,
+  getProceduralTextureSet,
+  importCustomTextureFile
+} from './engine/proceduralTextures.js';
 import {
   SKY_PRESETS,
   MATERIAL_PRESETS,
   createSkySystem,
   createBackyardDeckGroup,
   createFirePitGroup,
-  createAdirondackChairGroup
+  createAdirondackChairGroup,
+  createModernFoyerGroup
 } from './engine/scenePresets.js';
 import { ViewCubeController } from './engine/viewCube.js';
 import { PlayModeController } from './engine/playMode.js';
@@ -42,6 +47,7 @@ import {
   disposeEmitter
 } from './engine/particleEmitter.js';
 import { buildStandaloneGameHTML } from './engine/gameExporter.js';
+import { RenderOptimizer } from './engine/renderOptimizer.js';
 
 initNativeShell();
 
@@ -62,7 +68,7 @@ const viewportFrame = document.getElementById('viewport-frame');
 // ==================== AUDIO ENGINE ====================
 const audioEngine = new AudioEngine();
 
-// ==================== RENDERER & SCENE ====================
+// ==================== RENDERER & HIGH-END PBR PIPELINE ====================
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
@@ -70,9 +76,17 @@ const renderer = new THREE.WebGLRenderer({
 });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const TONE_MAPPINGS = [
+  { id: 'agx', label: 'AgX Filmic (Blender)', value: THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping },
+  { id: 'aces', label: 'ACES Filmic (Unreal)', value: THREE.ACESFilmicToneMapping },
+  { id: 'reinhard', label: 'Reinhard Soft', value: THREE.ReinhardToneMapping },
+  { id: 'linear', label: 'Linear Raw', value: THREE.LinearToneMapping }
+];
+let toneMappingKey = 'agx';
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2('#6b7788', 0.0042);
@@ -80,6 +94,7 @@ scene.fog = new THREE.FogExp2('#6b7788', 0.0042);
 const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 700);
 camera.position.set(11.5, 9.2, 13.5);
 
+let envIntensity = 0.6;
 try {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -89,9 +104,11 @@ try {
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.2, 0.4, 0.95);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.22, 0.42, 0.92);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+
+const renderOptimizer = new RenderOptimizer(renderer, () => handleResize());
 
 // Sky & Studio Architectural Lighting
 const sky = createSkySystem();
@@ -162,9 +179,10 @@ let envExpanded = true;
 let activeDrawer = null;
 let qualityIndex = 2;
 let scriptEditor = null;
+let pendingTexTargetObj = null;
 
 const QUALITY_LEVELS = [
-  { label: 'Low', dpr: 1, shadows: false, shadowSize: 512 },
+  { label: 'Low', dpr: 1.0, shadows: false, shadowSize: 512 },
   { label: 'Medium', dpr: 1.35, shadows: true, shadowSize: 1024 },
   { label: 'High', dpr: 1.75, shadows: true, shadowSize: 2048 },
   { label: 'Ultra', dpr: 2.0, shadows: true, shadowSize: 2048 }
@@ -202,6 +220,21 @@ function showToast(msg) {
   el.textContent = msg;
   wrap.appendChild(el);
   setTimeout(() => el.remove(), 2400);
+}
+
+function syncEnvIntensityToScene() {
+  for (const obj of sceneObjects) {
+    obj.traverse((c) => {
+      if (!c.isMesh || !c.material) return;
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      for (const m of mats) {
+        if ('envMapIntensity' in m) {
+          m.envMapIntensity = envIntensity;
+          m.needsUpdate = true;
+        }
+      }
+    });
+  }
 }
 
 // ==================== AUDIO LIBRARY DRAWER & IMPORTING ====================
@@ -645,6 +678,7 @@ function startPlayMode() {
   document.getElementById('play-hud').classList.remove('hidden');
   document.getElementById('btn-play').classList.add('active');
   playController.start();
+  renderOptimizer.markShadowsDirty();
 }
 
 function pausePlayMode() {
@@ -672,6 +706,7 @@ function stopPlayMode() {
   orbit.update();
   refreshExplorer();
   renderProperties();
+  renderOptimizer.markShadowsDirty();
 }
 
 // ==================== WORLD & QUALITY ====================
@@ -700,12 +735,13 @@ function applyWorldPreset(key) {
   bloomPass.strength = p.bloomStrength;
   bloomPass.threshold = p.bloomThreshold;
   document.getElementById('btn-toggle-bloom').classList.toggle('active-soft', bloomEnabled);
+  renderOptimizer.markShadowsDirty();
 }
 
 function applyQualityLevel(idx) {
   qualityIndex = idx % QUALITY_LEVELS.length;
   const q = QUALITY_LEVELS[qualityIndex];
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.dpr));
+  renderOptimizer.setTargetDpr(q.dpr);
   renderer.shadowMap.enabled = q.shadows;
   sunLight.castShadow = q.shadows;
   if (sunLight.shadow.mapSize.x !== q.shadowSize) {
@@ -715,6 +751,7 @@ function applyQualityLevel(idx) {
       sunLight.shadow.map = null;
     }
   }
+  renderOptimizer.markShadowsDirty();
   handleResize();
   logOutput(`Graphics quality set to ${q.label}.`);
 }
@@ -754,7 +791,7 @@ function setGroupMaterial(obj, mat) {
 }
 
 function applyMaterialProps(obj, opts = {}) {
-  if (obj.userData.isEmitter) return;
+  if (obj.userData.isEmitter || obj.userData.isMultiMaterialPrefab) return;
   if (obj.userData.isImported) {
     updateImportedMaterialProps(obj, opts);
     return;
@@ -784,17 +821,20 @@ function applyMaterialProps(obj, opts = {}) {
   if (texSet) {
     mat.map = texSet.map;
     mat.bumpMap = texSet.bumpMap;
-    mat.bumpScale = 0.03;
+    mat.bumpScale = 0.025;
+    mat.roughnessMap = texSet.roughnessMap || null;
   } else {
     mat.map = null;
     mat.bumpMap = null;
+    mat.roughnessMap = null;
   }
+  mat.envMapIntensity = envIntensity;
   mat.needsUpdate = true;
 }
 
 function applyShadingToObj(obj) {
   if (obj.userData.isEmitter) return;
-  if (obj.userData.isImported) {
+  if (obj.userData.isImported || obj.userData.isMultiMaterialPrefab) {
     obj.traverse((c) => {
       if (!c.isMesh) return;
       if (shadingMode === 'rendered') {
@@ -846,6 +886,21 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       obj.position.set(0, defaultY, 0);
     }
     if (overrides.rot) obj.rotation.set(...overrides.rot);
+  } else if (kind === 'foyer') {
+    obj = createModernFoyerGroup();
+    obj.name = overrides.name || 'modern_house_foyer';
+    if (overrides.pos) obj.position.set(...overrides.pos);
+    if (overrides.rot) obj.rotation.set(...overrides.rot);
+    if (overrides.scale) obj.scale.set(...overrides.scale);
+    obj.userData = {
+      kind: 'foyer',
+      isMultiMaterialPrefab: true,
+      role: 'trigger',
+      keyframes: overrides.keyframes || [],
+      script: overrides.script || '',
+      scriptLang
+    };
+    applyShadingToObj(obj);
   } else if (kind === 'imported') {
     const inst = instantiateImportedAsset(overrides.importId, overrides.name);
     if (inst) {
@@ -898,18 +953,64 @@ function addObject(kind, overrides = {}, recordUndo = true) {
 
     applyShadingToObj(obj);
   } else if (kind === 'pointLight') {
-    const light = new THREE.PointLight(overrides.color || '#fff6ea', overrides.intensity ?? 16, 24, 1.6);
-    const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 14, 14),
-      new THREE.MeshBasicMaterial({ color: overrides.color || '#fff6ea' })
+    const light = new THREE.PointLight(
+      overrides.color || '#ffd6a1',
+      overrides.intensity ?? 18,
+      overrides.distance ?? 18,
+      overrides.decay ?? 1.8
     );
+    light.castShadow = !!overrides.castShadow;
+    light.shadow.mapSize.set(512, 512);
+    light.shadow.bias = -0.001;
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 12, 12),
+      new THREE.MeshBasicMaterial({ color: overrides.color || '#ffd6a1' })
+    );
+    bulb.userData.isLightHelper = true;
     light.add(bulb);
-    light.position.set(...(overrides.pos || [0, 3.5, 0]));
+    light.position.set(...(overrides.pos || [0, 3.2, 0]));
     light.name = overrides.name || `PointLight_${objectCounter++}`;
     light.userData = {
       kind: 'pointLight',
       role: 'static',
-      keyframes: [],
+      bulbMesh: bulb,
+      keyframes: overrides.keyframes || [],
+      script: overrides.script || '',
+      scriptLang
+    };
+    obj = light;
+  } else if (kind === 'spotLight') {
+    const light = new THREE.SpotLight(
+      overrides.color || '#ffe1b5',
+      overrides.intensity ?? 42,
+      overrides.distance ?? 24,
+      overrides.angle ?? Math.PI / 3.4,
+      overrides.penumbra ?? 0.65,
+      overrides.decay ?? 1.6
+    );
+    light.castShadow = overrides.castShadow !== false;
+    light.shadow.mapSize.set(1024, 1024);
+    light.shadow.bias = -0.0005;
+    light.shadow.normalBias = 0.02;
+    light.target.position.set(0, -4, 0);
+    light.add(light.target);
+
+    const coneHelper = new THREE.Mesh(
+      new THREE.ConeGeometry(0.2, 0.36, 12),
+      new THREE.MeshBasicMaterial({ color: overrides.color || '#ffe1b5', wireframe: true })
+    );
+    coneHelper.position.y = -0.18;
+    coneHelper.userData.isLightHelper = true;
+    light.add(coneHelper);
+
+    light.position.set(...(overrides.pos || [0, 4.2, 0]));
+    if (overrides.rot) light.rotation.set(...overrides.rot);
+    light.name = overrides.name || `SpotLight_${objectCounter++}`;
+    light.userData = {
+      kind: 'spotLight',
+      role: 'static',
+      bulbMesh: coneHelper,
+      keyframes: overrides.keyframes || [],
       script: overrides.script || '',
       scriptLang
     };
@@ -949,7 +1050,7 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       clearcoat: matOpts.clearcoat,
       emissive: matOpts.emissive,
       emissiveIntensity: matOpts.emissiveIntensity,
-      envMapIntensity: 0.55
+      envMapIntensity: envIntensity
     });
 
     if (kind === 'deck') {
@@ -999,6 +1100,7 @@ function addObject(kind, overrides = {}, recordUndo = true) {
 
   scene.add(obj);
   sceneObjects.push(obj);
+  renderOptimizer.markShadowsDirty();
   if (recordUndo) pushUndoState();
   refreshExplorer();
   updateStatusBar();
@@ -1041,10 +1143,74 @@ function triggerModelFilePicker() {
   document.getElementById('model-import-input').click();
 }
 
-// ==================== DEFAULT ARCHITECTURAL SHOWCASE SCENE ====================
+// ==================== SHOWCASE SCENES ====================
+function buildModernFoyerShowcase() {
+  clearScene();
+  applyWorldPreset('warmInterior');
+  renderer.toneMappingExposure = 1.12;
+  envIntensity = 0.65;
+
+  addObject('foyer', { name: 'modern_house_foyer', pos: [0, 0, 0] }, false);
+
+  // Single shadow-casting warm Chandelier SpotLight (cached for 60 FPS!)
+  addObject('spotLight', {
+    name: 'ChandelierSpot',
+    pos: [-0.5, 3.0, -0.5],
+    color: '#ffddb0',
+    intensity: 34,
+    distance: 15,
+    angle: Math.PI / 2.2,
+    penumbra: 0.78,
+    decay: 1.5,
+    castShadow: true
+  }, false);
+
+  // Warm non-shadow fill lights for lamp pools (zero extra shadow passes!)
+  addObject('pointLight', {
+    name: 'ConsoleLampLight',
+    pos: [-3.4, 1.65, 2.35],
+    color: '#ffcf91',
+    intensity: 13,
+    distance: 9,
+    decay: 1.8,
+    castShadow: false
+  }, false);
+
+  addObject('pointLight', {
+    name: 'LivingRoomLamp',
+    pos: [4.0, 1.5, -3.2],
+    color: '#ffd49b',
+    intensity: 16,
+    distance: 11,
+    decay: 1.7,
+    castShadow: false
+  }, false);
+
+  addObject('pointLight', {
+    name: 'CeilingBounceFill',
+    pos: [-0.4, 3.1, 1.8],
+    color: '#ffebd0',
+    intensity: 8,
+    distance: 14,
+    decay: 1.5,
+    castShadow: false
+  }, false);
+
+  camera.position.set(0.15, 1.78, 5.1);
+  orbit.target.set(-0.35, 1.65, -2.5);
+  orbit.update();
+
+  renderOptimizer.markShadowsDirty();
+  pushUndoState();
+  selectNode(null);
+  showToast('Loaded Modern House Foyer (60 FPS Batched PBR)');
+  logOutput('Loaded Modern House Foyer Realism Benchmark with Static Shadow Caching + AgX Filmic.');
+}
+
 function buildBackyardShowcase() {
   clearScene();
   applyWorldPreset('studioDaylight');
+  renderer.toneMappingExposure = 1.05;
 
   addObject('plane', {
     name: 'Ground',
@@ -1115,9 +1281,10 @@ end`
   orbit.target.set(0.6, 1.1, 0.8);
   orbit.update();
 
+  renderOptimizer.markShadowsDirty();
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded studio scene with live CampfireFX particle emitter, Audio SFX & LFS.');
+  logOutput('Loaded batched Backyard Deck studio scene with CampfireFX & Static Shadow Caching.');
 }
 
 function buildEmptyFloor() {
@@ -1131,6 +1298,7 @@ function buildEmptyFloor() {
     material: { color: '#adb3bc', metalness: 0.0, roughness: 0.92 }
   }, false);
   addObject('box', { name: 'Cube', pos: [0, 0.7, 0] }, false);
+  renderOptimizer.markShadowsDirty();
   pushUndoState();
   selectNode(sceneObjects[1]);
   logOutput('Created empty studio scene.');
@@ -1139,15 +1307,15 @@ function buildEmptyFloor() {
 // ==================== SELECTION, UNDO/REDO, SERIALIZATION ====================
 function focusOnObject(obj) {
   if (obj && typeof obj !== 'string') {
-    if (obj.userData.isEmitter) {
+    if (obj.userData.isEmitter || obj.isLight) {
       orbit.target.copy(obj.position);
-      camera.position.copy(obj.position).add(new THREE.Vector3(5, 3.5, 5));
+      camera.position.copy(obj.position).add(new THREE.Vector3(4.5, 3.0, 4.5));
     } else {
       const box = new THREE.Box3().setFromObject(obj);
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3()).length() || 3;
       orbit.target.copy(center);
-      camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
+      camera.position.copy(center).add(new THREE.Vector3(size * 0.9, size * 0.7, size * 0.9));
     }
   } else {
     orbit.target.set(0.6, 1.1, 0.8);
@@ -1163,7 +1331,9 @@ function updateSelectionBoxTarget(node) {
   }
   const target = node.userData.isEmitter && node.userData._emitterRuntime?.gizmoMesh
     ? node.userData._emitterRuntime.gizmoMesh
-    : node;
+    : node.isLight && node.userData.bulbMesh
+      ? node.userData.bulbMesh
+      : node;
   selectionBox.setFromObject(target);
   selectionBox.visible = true;
 }
@@ -1219,6 +1389,7 @@ function deleteSelected() {
     if (idx >= 0) sceneObjects.splice(idx, 1);
     scene.remove(obj);
   }
+  renderOptimizer.markShadowsDirty();
   pushUndoState();
   refreshExplorer();
   renderProperties();
@@ -1270,6 +1441,17 @@ function serializeObject(obj) {
   } else if (obj.isPointLight) {
     base.color = `#${obj.color.getHexString()}`;
     base.intensity = obj.intensity;
+    base.distance = obj.distance;
+    base.decay = obj.decay;
+    base.castShadow = obj.castShadow;
+  } else if (obj.isSpotLight) {
+    base.color = `#${obj.color.getHexString()}`;
+    base.intensity = obj.intensity;
+    base.distance = obj.distance;
+    base.angle = obj.angle;
+    base.penumbra = obj.penumbra;
+    base.decay = obj.decay;
+    base.castShadow = obj.castShadow;
   } else if (obj.userData.originalMaterial) {
     const m = obj.userData.originalMaterial;
     base.material = {
@@ -1289,7 +1471,7 @@ function serializeObject(obj) {
 
 function serializeScene() {
   return {
-    version: 5,
+    version: 6,
     worldPreset: worldPresetKey,
     ui: uiManager.serialize(),
     objects: sceneObjects.map(serializeObject)
@@ -1312,6 +1494,7 @@ function loadSceneData(data, recordUndo = true) {
   if (data.worldPreset) applyWorldPreset(data.worldPreset);
   if (data.ui) uiManager.deserialize(data.ui);
   for (const item of data.objects || []) addObject(item.kind, item, false);
+  renderOptimizer.markShadowsDirty();
   if (recordUndo) pushUndoState();
   refreshExplorer();
   refreshUILayersList();
@@ -1459,7 +1642,7 @@ function refreshExplorer() {
     if (q && !obj.name.toLowerCase().includes(q)) continue;
     const row = document.createElement('div');
     const isSel = selectedSet.has(obj) || selectedNode === obj;
-    const icon = obj.isPointLight
+    const icon = (obj.isPointLight || obj.isSpotLight)
       ? SVG_SUN
       : obj.userData.isEmitter
         ? SVG_FX
@@ -1482,6 +1665,7 @@ function refreshExplorer() {
     row.addEventListener('click', (e) => {
       if (e.target.classList.contains('tree-vis')) {
         obj.visible = !obj.visible;
+        renderOptimizer.markShadowsDirty();
         refreshExplorer();
       } else {
         selectNode(obj);
@@ -1821,23 +2005,34 @@ function renderProperties() {
     const presetOpts = Object.entries(SKY_PRESETS)
       .map(([k, v]) => `<option value="${k}" ${k === worldPresetKey ? 'selected' : ''}>${v.name}</option>`)
       .join('');
+    const tmOpts = TONE_MAPPINGS
+      .map((t) => `<option value="${t.id}" ${t.id === toneMappingKey ? 'selected' : ''}>${t.label}</option>`)
+      .join('');
     body.innerHTML = `
       <div class="prop-section">
-        <div class="prop-section-title">Environment</div>
+        <div class="prop-section-title">Environment &amp; Realism</div>
         <div class="prop-col">
-          <label>Sky Preset</label>
+          <label>Lighting Preset</label>
           <select id="p-env-preset">${presetOpts}</select>
+        </div>
+        <div class="prop-col">
+          <label>Color Tone Mapping</label>
+          <select id="p-env-tm">${tmOpts}</select>
         </div>
         <div class="prop-col">
           <label><span>Exposure</span><span>${renderer.toneMappingExposure.toFixed(2)}</span></label>
           <input id="p-env-exp" type="range" min="0.4" max="2.0" step="0.05" value="${renderer.toneMappingExposure}" />
         </div>
         <div class="prop-col">
+          <label><span>IBL Reflections</span><span>${envIntensity.toFixed(2)}</span></label>
+          <input id="p-env-ibl" type="range" min="0" max="1.8" step="0.05" value="${envIntensity}" />
+        </div>
+        <div class="prop-col">
           <label><span>Fog Density</span><span>${scene.fog.density.toFixed(4)}</span></label>
           <input id="p-env-fog" type="range" min="0" max="0.025" step="0.0005" value="${scene.fog.density}" />
         </div>
         <div class="prop-row">
-          <label>Post Bloom</label>
+          <label>Selective Bloom</label>
           <input id="p-env-bloom" type="checkbox" ${bloomEnabled ? 'checked' : ''} />
         </div>
         <div class="prop-col">
@@ -1845,15 +2040,38 @@ function renderProperties() {
           <input id="p-env-bstr" type="range" min="0" max="1.2" step="0.05" value="${bloomPass.strength}" />
         </div>
       </div>
+      <div class="prop-section">
+        <div class="prop-section-title">Zero-Lag Optimizer</div>
+        <div class="prop-row">
+          <label title="Bakes shadows once until objects move (huge FPS boost)">Static Shadow Caching</label>
+          <input id="p-opt-cache" type="checkbox" ${renderOptimizer.shadowCaching ? 'checked' : ''} />
+        </div>
+        <div class="prop-row">
+          <label title="Smoothly adjusts resolution if FPS dips below 45 on mobile">Adaptive 60 FPS Guard</label>
+          <input id="p-opt-adapt" type="checkbox" ${renderOptimizer.adaptiveResolution ? 'checked' : ''} />
+        </div>
+        <button id="p-opt-rebake" class="chip-btn accent-chip">Re-Bake Shadows Now</button>
+      </div>
     `;
     body.querySelector('#p-env-preset').addEventListener('change', (e) => {
       applyWorldPreset(e.target.value);
       refreshFilesList();
       renderProperties();
     });
+    body.querySelector('#p-env-tm').addEventListener('change', (e) => {
+      toneMappingKey = e.target.value;
+      const found = TONE_MAPPINGS.find((t) => t.id === toneMappingKey);
+      if (found) renderer.toneMapping = found.value;
+      showToast(`Tone Mapping: ${found?.label || toneMappingKey}`);
+    });
     body.querySelector('#p-env-exp').addEventListener('input', (e) => {
       renderer.toneMappingExposure = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = renderer.toneMappingExposure.toFixed(2);
+    });
+    body.querySelector('#p-env-ibl').addEventListener('input', (e) => {
+      envIntensity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = envIntensity.toFixed(2);
+      syncEnvIntensityToScene();
     });
     body.querySelector('#p-env-fog').addEventListener('input', (e) => {
       scene.fog.density = Number(e.target.value);
@@ -1866,6 +2084,18 @@ function renderProperties() {
     body.querySelector('#p-env-bstr').addEventListener('input', (e) => {
       bloomPass.strength = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = bloomPass.strength.toFixed(2);
+    });
+    body.querySelector('#p-opt-cache').addEventListener('change', (e) => {
+      renderOptimizer.setShadowCaching(e.target.checked);
+      showToast(e.target.checked ? 'Static Shadow Caching ON (Fast)' : 'Live Per-Frame Shadows');
+    });
+    body.querySelector('#p-opt-adapt').addEventListener('change', (e) => {
+      renderOptimizer.setAdaptiveResolution(e.target.checked);
+      showToast(e.target.checked ? 'Adaptive 60 FPS Guard ON' : 'Fixed Native Resolution');
+    });
+    body.querySelector('#p-opt-rebake').addEventListener('click', () => {
+      renderOptimizer.markShadowsDirty();
+      showToast('Shadow maps refreshed');
     });
     return;
   }
@@ -1901,7 +2131,10 @@ function renderProperties() {
       sunLight.intensity = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = sunLight.intensity.toFixed(2);
     });
-    const syncSunDir = () => sky.skyMat.uniforms.uSunDir.value.copy(sunLight.position).normalize();
+    const syncSunDir = () => {
+      sky.skyMat.uniforms.uSunDir.value.copy(sunLight.position).normalize();
+      renderOptimizer.markShadowsDirty();
+    };
     for (const axis of ['x', 'y', 'z']) {
       body.querySelector(`#p-sun-${axis}`).addEventListener('input', (e) => {
         sunLight.position[axis] = Number(e.target.value);
@@ -1989,7 +2222,11 @@ function renderProperties() {
       refreshExplorer();
       refreshFilesList();
     });
-    const bindN = (id, fn) => sec.querySelector(id).addEventListener('change', (e) => { fn(Number(e.target.value) || 0); pushUndoState(); });
+    const bindN = (id, fn) => sec.querySelector(id).addEventListener('change', (e) => {
+      fn(Number(e.target.value) || 0);
+      renderOptimizer.markShadowsDirty();
+      pushUndoState();
+    });
     bindN('#px', (v) => { obj.position.x = v; });
     bindN('#py', (v) => { obj.position.y = v; });
     bindN('#pz', (v) => { obj.position.z = v; });
@@ -1999,6 +2236,64 @@ function renderProperties() {
     bindN('#sx', (v) => { obj.scale.x = Math.max(0.05, v); });
     bindN('#sy', (v) => { obj.scale.y = Math.max(0.05, v); });
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
+  }
+
+  // POINT LIGHT & SPOT LIGHT INSPECTOR
+  if ((obj.isPointLight || obj.isSpotLight) && showSection('light color intensity distance decay shadow spot cone angle penumbra')) {
+    const isSpot = !!obj.isSpotLight;
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    sec.innerHTML = `
+      <div class="prop-section-title">${isSpot ? 'Spot Light' : 'Point Light'}</div>
+      <div class="prop-row"><label>Color</label><input id="l-col" type="color" value="#${obj.color.getHexString()}" /></div>
+      <div class="prop-col"><label><span>Intensity</span><span>${obj.intensity.toFixed(1)}</span></label><input id="l-int" type="range" min="0" max="80" step="0.5" value="${obj.intensity}" /></div>
+      <div class="prop-col"><label><span>Range Distance</span><span>${obj.distance.toFixed(1)}</span></label><input id="l-dist" type="range" min="2" max="50" step="0.5" value="${obj.distance || 18}" /></div>
+      <div class="prop-col"><label><span>Falloff Decay</span><span>${obj.decay.toFixed(1)}</span></label><input id="l-dec" type="range" min="0.5" max="3" step="0.1" value="${obj.decay}" /></div>
+      ${isSpot ? `
+        <div class="prop-col"><label><span>Cone Angle</span><span>${Math.round((obj.angle * 180) / Math.PI)}°</span></label><input id="l-ang" type="range" min="10" max="85" step="1" value="${Math.round((obj.angle * 180) / Math.PI)}" /></div>
+        <div class="prop-col"><label><span>Edge Softness</span><span>${obj.penumbra.toFixed(2)}</span></label><input id="l-pen" type="range" min="0" max="1" step="0.05" value="${obj.penumbra}" /></div>
+      ` : ''}
+      <div class="prop-row">
+        <label>Cast Shadows (Cached)</label>
+        <input id="l-shd" type="checkbox" ${obj.castShadow ? 'checked' : ''} />
+      </div>
+      <div class="token-hint">Tip: Keep shadows on 1–2 hero lights for locked 60 FPS on mobile.</div>
+    `;
+    body.appendChild(sec);
+    sec.querySelector('#l-col').addEventListener('input', (e) => {
+      obj.color.set(e.target.value);
+      if (obj.userData.bulbMesh?.material?.color) obj.userData.bulbMesh.material.color.set(e.target.value);
+    });
+    sec.querySelector('#l-int').addEventListener('input', (e) => {
+      obj.intensity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = obj.intensity.toFixed(1);
+    });
+    sec.querySelector('#l-dist').addEventListener('input', (e) => {
+      obj.distance = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = obj.distance.toFixed(1);
+      renderOptimizer.markShadowsDirty();
+    });
+    sec.querySelector('#l-dec').addEventListener('input', (e) => {
+      obj.decay = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = obj.decay.toFixed(1);
+    });
+    if (isSpot) {
+      sec.querySelector('#l-ang').addEventListener('input', (e) => {
+        const degVal = Number(e.target.value);
+        obj.angle = (degVal * Math.PI) / 180;
+        e.target.previousElementSibling.lastElementChild.textContent = `${degVal}°`;
+        renderOptimizer.markShadowsDirty();
+      });
+      sec.querySelector('#l-pen').addEventListener('input', (e) => {
+        obj.penumbra = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = obj.penumbra.toFixed(2);
+      });
+    }
+    sec.querySelector('#l-shd').addEventListener('change', (e) => {
+      obj.castShadow = e.target.checked;
+      renderOptimizer.markShadowsDirty();
+      pushUndoState();
+    });
   }
 
   if (obj.userData.isEmitter && showSection('particle emitter vfx fx fire smoke sparks rain snow portal rate size speed spread gravity color opacity')) {
@@ -2088,17 +2383,20 @@ function renderProperties() {
     });
   }
 
-  if (!obj.userData.isEmitter && (obj.userData.originalMaterial || obj.userData.isImported) && showSection('material pbr color metalness roughness texture preset emissive glass')) {
+  if (!obj.userData.isEmitter && !obj.userData.isMultiMaterialPrefab && (obj.userData.originalMaterial || obj.userData.isImported) && showSection('material pbr color metalness roughness clearcoat texture preset emissive glass')) {
     const m = obj.userData.originalMaterial || {
       color: new THREE.Color('#ffffff'),
       emissive: new THREE.Color('#000000'),
       emissiveIntensity: 0,
       metalness: 0.1,
-      roughness: 0.65
+      roughness: 0.65,
+      clearcoat: 0
     };
     const sec = document.createElement('div');
     sec.className = 'prop-section';
-    const texOpts = TEXTURE_NAMES.map((t) => `<option value="${t.id}" ${t.id === (obj.userData.textureId || 'none') ? 'selected' : ''}>${t.label}</option>`).join('');
+    const texOpts = getAllTextureOptions()
+      .map((t) => `<option value="${t.id}" ${t.id === (obj.userData.textureId || 'none') ? 'selected' : ''}>${t.label}</option>`)
+      .join('');
     const presetsHtml = MATERIAL_PRESETS.map((p) => `<button class="chip-btn" data-mp="${p.id}">${p.label}</button>`).join('');
     sec.innerHTML = `
       <div class="prop-section-title">${obj.userData.isImported ? 'Material Override (PBR)' : 'Material (PBR)'}</div>
@@ -2108,7 +2406,12 @@ function renderProperties() {
       <div class="prop-col"><label><span>Emissive Power</span><span>${m.emissiveIntensity.toFixed(2)}</span></label><input id="m-emii" type="range" min="0" max="4" step="0.1" value="${m.emissiveIntensity}" /></div>
       <div class="prop-col"><label><span>Metalness</span><span>${m.metalness.toFixed(2)}</span></label><input id="m-met" type="range" min="0" max="1" step="0.02" value="${m.metalness}" /></div>
       <div class="prop-col"><label><span>Roughness</span><span>${m.roughness.toFixed(2)}</span></label><input id="m-rgh" type="range" min="0.04" max="1" step="0.02" value="${m.roughness}" /></div>
-      ${obj.userData.isImported ? '' : `<div class="prop-col"><label><span>Texture</span></label><select id="m-tex">${texOpts}</select></div>`}
+      <div class="prop-col"><label><span>Clearcoat Gloss</span><span>${(m.clearcoat || 0).toFixed(2)}</span></label><input id="m-cc" type="range" min="0" max="1" step="0.05" value="${m.clearcoat || 0}" /></div>
+      ${obj.userData.isImported ? '' : `
+        <div class="prop-col"><label><span>PBR Texture</span></label><select id="m-tex">${texOpts}</select></div>
+        <div class="prop-col"><label><span>Texture Tile Repeat</span><span>${obj.userData.uvRepeat || 2}x</span></label><input id="m-rep" type="range" min="1" max="10" step="1" value="${obj.userData.uvRepeat || 2}" /></div>
+        <button id="m-upload-tex" class="chip-btn accent-chip">⬆ Import Custom Image Texture</button>
+      `}
     `;
     body.appendChild(sec);
     sec.querySelectorAll('[data-mp]').forEach((b) => {
@@ -2117,13 +2420,13 @@ function renderProperties() {
         if (preset) { applyMaterialProps(obj, preset); pushUndoState(); renderProperties(); }
       });
     });
-    const bindM = (sel, key, isRange = false) => {
+    const bindM = (sel, key, isRange = false, suffix = '') => {
       const el = sec.querySelector(sel);
       if (!el) return;
       el.addEventListener('input', (e) => {
         const val = isRange ? Number(e.target.value) : e.target.value;
         applyMaterialProps(obj, { [key]: val });
-        if (isRange) e.target.previousElementSibling.lastElementChild.textContent = val.toFixed(2);
+        if (isRange) e.target.previousElementSibling.lastElementChild.textContent = suffix ? `${val}${suffix}` : val.toFixed(2);
       });
     };
     bindM('#m-col', 'color');
@@ -2131,15 +2434,25 @@ function renderProperties() {
     bindM('#m-emii', 'emissiveIntensity', true);
     bindM('#m-met', 'metalness', true);
     bindM('#m-rgh', 'roughness', true);
+    bindM('#m-cc', 'clearcoat', true);
     bindM('#m-tex', 'texture');
+    bindM('#m-rep', 'uvRepeat', true, 'x');
+
+    const upTexBtn = sec.querySelector('#m-upload-tex');
+    if (upTexBtn) {
+      upTexBtn.addEventListener('click', () => {
+        pendingTexTargetObj = obj;
+        document.getElementById('tex-import-input').click();
+      });
+    }
   }
 
-  if (!obj.userData.isEmitter && showSection('physics game role behavior collision spin jump')) {
+  if (!obj.userData.isEmitter && !obj.isLight && showSection('physics game role behavior collision spin jump')) {
     const role = obj.userData.role || 'static';
     const sec = document.createElement('div');
     sec.className = 'prop-section';
     sec.innerHTML = `
-      <div class="prop-section-title">Physics & Game</div>
+      <div class="prop-section-title">Physics &amp; Game</div>
       <div class="prop-col">
         <label>Collider Role</label>
         <select id="g-role">
@@ -2271,6 +2584,9 @@ function populateAssetsShelf() {
   }
 
   const prefabs = [
+    ['foyer', '🏠 Modern House Foyer'],
+    ['spotLight', '🔦 Spot Light'],
+    ['pointLight', '💡 Point Light'],
     ['fxFire', '🔥 Fire VFX'],
     ['fxSmoke', '💨 Smoke VFX'],
     ['fxSparks', '✨ Sparks VFX'],
@@ -2289,8 +2605,7 @@ function populateAssetsShelf() {
     ['jumppad', 'Jump Pad'],
     ['coin', 'Coin'],
     ['movingPlatform', 'Moving Platform'],
-    ['crate', 'Wood Crate'],
-    ['pointLight', 'Point Light']
+    ['crate', 'Wood Crate']
   ];
   for (const [kind, label] of prefabs) {
     const btn = document.createElement('button');
@@ -2439,6 +2754,7 @@ let downPos = { x: 0, y: 0 };
 
 transformControls.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value && !playController.active;
+  renderOptimizer.markShadowsDirty();
   if (!e.value) {
     pushUndoState();
     renderProperties();
@@ -2591,7 +2907,7 @@ document.getElementById('build-game-modal').addEventListener('click', (e) => {
 document.getElementById('bg-download').addEventListener('click', () => runBuildExport('download'));
 document.getElementById('bg-preview').addEventListener('click', () => runBuildExport('preview'));
 
-// Model, Audio & LFS import triggers
+// Model, Audio, Texture & LFS import triggers
 document.getElementById('menu-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-pop-import-model').addEventListener('click', triggerModelFilePicker);
 document.getElementById('btn-exp-import').addEventListener('click', triggerModelFilePicker);
@@ -2609,6 +2925,23 @@ document.getElementById('model-import-input').addEventListener('change', (e) => 
 
 document.getElementById('audio-import-input').addEventListener('change', (e) => {
   if (e.target.files?.length) handleAudioImport(e.target.files);
+  e.target.value = '';
+});
+
+document.getElementById('tex-import-input').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f || !pendingTexTargetObj) return;
+  try {
+    const imported = await importCustomTextureFile(f);
+    applyMaterialProps(pendingTexTargetObj, { texture: imported.id, color: '#ffffff' });
+    pushUndoState();
+    renderProperties();
+    showToast(`Applied texture: ${imported.label}`);
+    logOutput(`Applied custom PBR image texture "${imported.label}" to ${pendingTexTargetObj.name}.`);
+  } catch (err) {
+    showToast(`Texture failed: ${err.message}`);
+  }
+  pendingTexTargetObj = null;
   e.target.value = '';
 });
 
@@ -2657,6 +2990,7 @@ document.querySelectorAll('#workspace-modes button').forEach((b) => {
 });
 
 // Main menu items
+document.getElementById('menu-interior-foyer').addEventListener('click', buildModernFoyerShowcase);
 document.getElementById('menu-showcase').addEventListener('click', buildBackyardShowcase);
 document.getElementById('menu-empty').addEventListener('click', buildEmptyFloor);
 document.getElementById('menu-save-json').addEventListener('click', saveSceneJSON);
@@ -2808,6 +3142,7 @@ const scrubber = document.getElementById('tl-scrubber');
 scrubber.addEventListener('input', (e) => {
   tlTime = Number(e.target.value);
   evaluateKeyframesAt(tlTime);
+  renderOptimizer.markShadowsDirty();
   document.getElementById('tl-time-label').textContent = `${tlTime.toFixed(2)}s / ${TL_DURATION.toFixed(2)}s`;
 });
 document.getElementById('tl-play').addEventListener('click', (e) => {
@@ -2819,6 +3154,7 @@ document.getElementById('tl-stop').addEventListener('click', () => {
   tlTime = 0;
   document.getElementById('tl-play').textContent = '▶ Play';
   evaluateKeyframesAt(0);
+  renderOptimizer.markShadowsDirty();
   scrubber.value = '0';
   document.getElementById('tl-time-label').textContent = `0.00s / ${TL_DURATION.toFixed(2)}s`;
 });
@@ -2894,6 +3230,8 @@ function animate() {
   if (fpsAccum >= 0.5) {
     const fps = Math.round(fpsFrames / fpsAccum);
     document.getElementById('top-fps').textContent = `${fps} fps`;
+    const callsEl = document.getElementById('sb-calls');
+    if (callsEl) callsEl.textContent = `${renderer.info.render.calls} calls`;
     fpsFrames = 0;
     fpsAccum = 0;
   }
@@ -2929,6 +3267,12 @@ function animate() {
   }
 
   if (viewportVisible) {
+    renderOptimizer.tick(dt, {
+      isPlaying: playController.active && !playController.paused,
+      isTimelinePlaying: tlPlaying,
+      isDragging: transformControls.dragging
+    });
+
     if (bloomEnabled && shadingMode === 'rendered') {
       composer.render();
     } else {
