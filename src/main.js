@@ -32,6 +32,15 @@ import { compileLFSScript, LFS_TEMPLATES, LFS_CHEATSHEET } from './engine/lfs.js
 import { UIOverlayManager } from './engine/uiEditor.js';
 import { CodeEditorController } from './engine/codeEditor.js';
 import { AudioEngine, BUILTIN_SOUNDS } from './engine/audioEngine.js';
+import {
+  PARTICLE_PRESETS,
+  createParticleEmitterNode,
+  applyEmitterPreset,
+  syncEmitterVisuals,
+  clearEmitterParticles,
+  updateParticleEmitter,
+  disposeEmitter
+} from './engine/particleEmitter.js';
 
 initNativeShell();
 
@@ -269,7 +278,6 @@ function populateAudioDrawer() {
   const chips = document.createElement('div');
   chips.className = 'audio-chips-wrap';
 
-  // Custom imported sounds first
   for (const snd of audioEngine.getCustomSoundsList()) {
     const chip = document.createElement('div');
     chip.className = 'sound-chip custom';
@@ -296,7 +304,6 @@ function populateAudioDrawer() {
     chips.appendChild(chip);
   }
 
-  // Built-in Web Audio synth presets
   for (const s of BUILTIN_SOUNDS) {
     const chip = document.createElement('button');
     chip.className = 'sound-chip';
@@ -712,6 +719,15 @@ function applyQualityLevel(idx) {
 }
 
 // ==================== OBJECT FACTORY & MODEL IMPORTING ====================
+const FX_KIND_MAP = {
+  fxFire: 'fire',
+  fxSmoke: 'smoke',
+  fxSparks: 'sparks',
+  fxRain: 'rain',
+  fxSnow: 'snow',
+  fxPortal: 'portal'
+};
+
 function createGeometry(kind) {
   switch (kind) {
     case 'sphere': return new THREE.SphereGeometry(0.85, 36, 24);
@@ -737,6 +753,7 @@ function setGroupMaterial(obj, mat) {
 }
 
 function applyMaterialProps(obj, opts = {}) {
+  if (obj.userData.isEmitter) return;
   if (obj.userData.isImported) {
     updateImportedMaterialProps(obj, opts);
     return;
@@ -775,6 +792,7 @@ function applyMaterialProps(obj, opts = {}) {
 }
 
 function applyShadingToObj(obj) {
+  if (obj.userData.isEmitter) return;
   if (obj.userData.isImported) {
     obj.traverse((c) => {
       if (!c.isMesh) return;
@@ -812,7 +830,22 @@ function addObject(kind, overrides = {}, recordUndo = true) {
   let role = overrides.role || 'static';
   const scriptLang = overrides.scriptLang || 'lfs';
 
-  if (kind === 'imported') {
+  if (kind === 'emitter' || FX_KIND_MAP[kind]) {
+    const presetKey = FX_KIND_MAP[kind] || overrides.emitter?.preset || overrides.preset || 'fire';
+    const defaultLabel = PARTICLE_PRESETS[presetKey]?.label.replace(/\s+/g, '') || 'Particle';
+    obj = createParticleEmitterNode(presetKey, {
+      ...overrides,
+      name: overrides.name || `${defaultLabel}FX_${objectCounter++}`
+    });
+    if (overrides.scale) obj.scale.set(...overrides.scale);
+    if (overrides.pos) {
+      obj.position.set(...overrides.pos);
+    } else {
+      const defaultY = (presetKey === 'rain' || presetKey === 'snow') ? 9.5 : 0.6;
+      obj.position.set(0, defaultY, 0);
+    }
+    if (overrides.rot) obj.rotation.set(...overrides.rot);
+  } else if (kind === 'imported') {
     const inst = instantiateImportedAsset(overrides.importId, overrides.name);
     if (inst) {
       obj = inst.object;
@@ -1032,7 +1065,7 @@ function buildBackyardShowcase() {
     pos: [2.2, 0, 3.8],
     material: { color: '#989fa9', metalness: 0.04, roughness: 0.85 },
     scriptLang: 'lfs',
-    script: `# Starter LFS Script — warms up, chimes & boosts score when you walk near!
+    script: `# Starter LFS Script — flares CampfireFX, chimes & awards score on approach!
 on start
     lit = false
 end
@@ -1041,18 +1074,27 @@ on update
     if player_dist below 4.5
         ember = 0.55 + sin(time * 5.0) * 0.25
         glow ember, "#f97316"
+        fx_rate "CampfireFX", 145
         if not lit
             lit = true
             play_sound "chime"
             add_score 25
-            say "Campfire lit! +25 score (Total: {score})"
+            say "Campfire roaring! +25 score (Total: {score})"
             burst "#f97316", 14
         end
     else
         glow 0.0
+        fx_rate "CampfireFX", 65
         lit = false
     end
 end`
+  }, false);
+
+  // Live Fire Particle Emitter burning inside the stone fire pit
+  addObject('fxFire', {
+    name: 'CampfireFX',
+    pos: [2.2, 0.32, 3.8],
+    emitter: { rate: 65, spread: 0.42, size: 1.1 }
   }, false);
 
   addObject('chair', {
@@ -1075,7 +1117,7 @@ end`
 
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded studio scene with Web Audio SFX, LFS script & 2D Action RPG HUD.');
+  logOutput('Loaded studio scene with live CampfireFX particle emitter, Audio SFX & LFS.');
 }
 
 function buildEmptyFloor() {
@@ -1097,16 +1139,33 @@ function buildEmptyFloor() {
 // ==================== SELECTION, UNDO/REDO, SERIALIZATION ====================
 function focusOnObject(obj) {
   if (obj && typeof obj !== 'string') {
-    const box = new THREE.Box3().setFromObject(obj);
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3()).length() || 3;
-    orbit.target.copy(center);
-    camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
+    if (obj.userData.isEmitter) {
+      orbit.target.copy(obj.position);
+      camera.position.copy(obj.position).add(new THREE.Vector3(5, 3.5, 5));
+    } else {
+      const box = new THREE.Box3().setFromObject(obj);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3()).length() || 3;
+      orbit.target.copy(center);
+      camera.position.copy(center).add(new THREE.Vector3(size * 1.1, size * 0.85, size * 1.1));
+    }
   } else {
     orbit.target.set(0.6, 1.1, 0.8);
     camera.position.set(11.8, 9.4, 13.6);
   }
   orbit.update();
+}
+
+function updateSelectionBoxTarget(node) {
+  if (!node || typeof node === 'string') {
+    selectionBox.visible = false;
+    return;
+  }
+  const target = node.userData.isEmitter && node.userData._emitterRuntime?.gizmoMesh
+    ? node.userData._emitterRuntime.gizmoMesh
+    : node;
+  selectionBox.setFromObject(target);
+  selectionBox.visible = true;
 }
 
 function selectNode(node) {
@@ -1132,8 +1191,7 @@ function selectNode(node) {
   if (selectedNode && typeof selectedNode !== 'string' && !playController.active) {
     transformControls.attach(selectedNode);
     transformControls.visible = activeTool !== 'select';
-    selectionBox.setFromObject(selectedNode);
-    selectionBox.visible = true;
+    updateSelectionBoxTarget(selectedNode);
   } else {
     transformControls.detach();
     selectionBox.visible = false;
@@ -1156,6 +1214,7 @@ function deleteSelected() {
   selectNode(null);
   for (const obj of targets) {
     animationMixers.delete(obj.uuid);
+    if (obj.userData.isEmitter) disposeEmitter(obj);
     const idx = sceneObjects.indexOf(obj);
     if (idx >= 0) sceneObjects.splice(idx, 1);
     scene.remove(obj);
@@ -1201,7 +1260,10 @@ function serializeObject(obj) {
     script: obj.userData.script || '',
     scriptLang: obj.userData.scriptLang || 'lfs'
   };
-  if (obj.userData.isImported) {
+  if (obj.userData.isEmitter) {
+    base.kind = 'emitter';
+    base.emitter = JSON.parse(JSON.stringify(obj.userData.emitter));
+  } else if (obj.userData.isImported) {
     base.importId = obj.userData.importId;
     base.sourceFile = obj.userData.sourceFile;
     base.format = obj.userData.format;
@@ -1227,7 +1289,7 @@ function serializeObject(obj) {
 
 function serializeScene() {
   return {
-    version: 4,
+    version: 5,
     worldPreset: worldPresetKey,
     ui: uiManager.serialize(),
     objects: sceneObjects.map(serializeObject)
@@ -1238,7 +1300,9 @@ function clearScene() {
   selectNode(null);
   animationMixers.clear();
   while (sceneObjects.length) {
-    scene.remove(sceneObjects.pop());
+    const o = sceneObjects.pop();
+    if (o.userData.isEmitter) disposeEmitter(o);
+    scene.remove(o);
   }
   objectCounter = 1;
 }
@@ -1283,6 +1347,7 @@ const SVG_SUN = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#f59e0b"><c
 const SVG_CUBE = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#60a5fa"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/></svg>`;
 const SVG_MODEL = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#fbbf24"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/><line x1="12" y1="22" x2="12" y2="15.5"/><polyline points="22 8.5 12 15.5 2 8.5"/></svg>`;
 const SVG_AUDIO = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#c084fc"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+const SVG_FX = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#fb923c"><path d="M12 2l2.2 5.8L20 10l-5.8 2.2L12 18l-2.2-5.8L4 10l5.8-2.2L12 2z"/><circle cx="19" cy="19" r="1.5"/><circle cx="5" cy="19" r="1.2"/></svg>`;
 
 function refreshExplorer() {
   const tree = document.getElementById('explorer-tree');
@@ -1318,7 +1383,13 @@ function refreshExplorer() {
     if (q && !obj.name.toLowerCase().includes(q)) continue;
     const row = document.createElement('div');
     const isSel = selectedSet.has(obj) || selectedNode === obj;
-    const icon = obj.isPointLight ? SVG_SUN : obj.userData.isImported ? SVG_MODEL : SVG_CUBE;
+    const icon = obj.isPointLight
+      ? SVG_SUN
+      : obj.userData.isEmitter
+        ? SVG_FX
+        : obj.userData.isImported
+          ? SVG_MODEL
+          : SVG_CUBE;
     const hasScript = obj.userData.script && obj.userData.script.trim();
     const langBadge = hasScript ? `<span class="lfs-mini-badge">${(obj.userData.scriptLang || 'lfs').toUpperCase()}</span>` : '';
     row.className = `tree-row child${isSel ? ' selected' : ''}`;
@@ -1851,7 +1922,95 @@ function renderProperties() {
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
   }
 
-  if ((obj.userData.originalMaterial || obj.userData.isImported) && showSection('material pbr color metalness roughness texture preset emissive glass')) {
+  // PARTICLE EMITTER INSPECTOR
+  if (obj.userData.isEmitter && showSection('particle emitter vfx fx fire smoke sparks rain snow portal rate size speed spread gravity color opacity')) {
+    const cfg = obj.userData.emitter;
+    const sec = document.createElement('div');
+    sec.className = 'prop-section';
+    const presetButtons = Object.entries(PARTICLE_PRESETS)
+      .map(([k, p]) => `<button class="chip-btn${cfg.preset === k ? ' accent-chip' : ''}" data-fxp="${k}">${p.label}</button>`)
+      .join('');
+    sec.innerHTML = `
+      <div class="prop-section-title">
+        <span>Particle Emitter</span>
+        <label style="font-size:10px;display:inline-flex;align-items:center;gap:3px">
+          <input id="fx-en" type="checkbox" ${cfg.enabled !== false ? 'checked' : ''} /> Active
+        </label>
+      </div>
+      <div class="preset-chips">${presetButtons}</div>
+      <div class="prop-col"><label><span>Emit Rate</span><span>${Math.round(cfg.rate)}/s</span></label><input id="fx-rate" type="range" min="0" max="240" step="5" value="${cfg.rate}" /></div>
+      <div class="prop-col"><label><span>Particle Size</span><span>${Number(cfg.size).toFixed(2)}</span></label><input id="fx-size" type="range" min="0.1" max="3.0" step="0.05" value="${cfg.size}" /></div>
+      <div class="prop-col"><label><span>Speed</span><span>${Number(cfg.speed).toFixed(1)}</span></label><input id="fx-spd" type="range" min="0.2" max="14" step="0.2" value="${cfg.speed}" /></div>
+      <div class="prop-col"><label><span>Spread Radius</span><span>${Number(cfg.spread).toFixed(2)}</span></label><input id="fx-spr" type="range" min="0.05" max="12" step="0.1" value="${cfg.spread}" /></div>
+      <div class="prop-col"><label><span>Lifetime</span><span>${Number(cfg.lifetime).toFixed(2)}s</span></label><input id="fx-life" type="range" min="0.3" max="5.0" step="0.1" value="${cfg.lifetime}" /></div>
+      <div class="prop-col"><label><span>Gravity</span><span>${Number(cfg.gravity).toFixed(1)}</span></label><input id="fx-grav" type="range" min="-14" max="6" step="0.2" value="${cfg.gravity}" /></div>
+      <div class="prop-col"><label><span>Opacity</span><span>${Math.round((cfg.opacity ?? 0.9) * 100)}%</span></label><input id="fx-op" type="range" min="0.1" max="1" step="0.05" value="${cfg.opacity ?? 0.9}" /></div>
+      <div class="prop-row"><label>Start Color</label><input id="fx-c1" type="color" value="${cfg.colorStart}" /></div>
+      <div class="prop-row"><label>End Color</label><input id="fx-c2" type="color" value="${cfg.colorEnd}" /></div>
+      <div class="prop-col">
+        <label>Blend Mode</label>
+        <select id="fx-blend">
+          <option value="additive" ${cfg.blending !== 'normal' ? 'selected' : ''}>Additive Glow</option>
+          <option value="normal" ${cfg.blending === 'normal' ? 'selected' : ''}>Normal Alpha</option>
+        </select>
+      </div>
+      <div class="preset-chips">
+        <button id="fx-clear" class="chip-btn">Clear Particles</button>
+        <button id="fx-reset" class="chip-btn">Reset Preset</button>
+      </div>
+      <div class="token-hint">LFS hooks: fx_on, fx_off, fx_preset "portal", fx_rate 140</div>
+    `;
+    body.appendChild(sec);
+
+    sec.querySelector('#fx-en').addEventListener('change', (e) => {
+      cfg.enabled = e.target.checked;
+      pushUndoState();
+    });
+    sec.querySelectorAll('[data-fxp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        applyEmitterPreset(obj, b.dataset.fxp);
+        pushUndoState();
+        renderProperties();
+        showToast(`Preset: ${PARTICLE_PRESETS[b.dataset.fxp].label}`);
+      });
+    });
+
+    const bindFxRange = (sel, key, fmt) => {
+      sec.querySelector(sel).addEventListener('input', (e) => {
+        cfg[key] = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = fmt(cfg[key]);
+        if (key === 'opacity') syncEmitterVisuals(obj);
+      });
+    };
+    bindFxRange('#fx-rate', 'rate', (v) => `${Math.round(v)}/s`);
+    bindFxRange('#fx-size', 'size', (v) => v.toFixed(2));
+    bindFxRange('#fx-spd', 'speed', (v) => v.toFixed(1));
+    bindFxRange('#fx-spr', 'spread', (v) => v.toFixed(2));
+    bindFxRange('#fx-life', 'lifetime', (v) => `${v.toFixed(2)}s`);
+    bindFxRange('#fx-grav', 'gravity', (v) => v.toFixed(1));
+    bindFxRange('#fx-op', 'opacity', (v) => `${Math.round(v * 100)}%`);
+
+    sec.querySelector('#fx-c1').addEventListener('input', (e) => {
+      cfg.colorStart = e.target.value;
+      syncEmitterVisuals(obj);
+    });
+    sec.querySelector('#fx-c2').addEventListener('input', (e) => {
+      cfg.colorEnd = e.target.value;
+      syncEmitterVisuals(obj);
+    });
+    sec.querySelector('#fx-blend').addEventListener('change', (e) => {
+      cfg.blending = e.target.value;
+      syncEmitterVisuals(obj);
+      pushUndoState();
+    });
+    sec.querySelector('#fx-clear').addEventListener('click', () => clearEmitterParticles(obj));
+    sec.querySelector('#fx-reset').addEventListener('click', () => {
+      applyEmitterPreset(obj, cfg.preset || 'fire');
+      renderProperties();
+    });
+  }
+
+  if (!obj.userData.isEmitter && (obj.userData.originalMaterial || obj.userData.isImported) && showSection('material pbr color metalness roughness texture preset emissive glass')) {
     const m = obj.userData.originalMaterial || {
       color: new THREE.Color('#ffffff'),
       emissive: new THREE.Color('#000000'),
@@ -1897,7 +2056,7 @@ function renderProperties() {
     bindM('#m-tex', 'texture');
   }
 
-  if (showSection('physics game role behavior collision spin jump')) {
+  if (!obj.userData.isEmitter && showSection('physics game role behavior collision spin jump')) {
     const role = obj.userData.role || 'static';
     const sec = document.createElement('div');
     sec.className = 'prop-section';
@@ -1928,7 +2087,7 @@ function renderProperties() {
     });
   }
 
-  if (showSection('script lfs code javascript behavior programming sound')) {
+  if (showSection('script lfs code javascript behavior programming sound fx')) {
     const lang = obj.userData.scriptLang || 'lfs';
     const sec = document.createElement('div');
     sec.className = 'prop-section';
@@ -2034,6 +2193,12 @@ function populateAssetsShelf() {
   }
 
   const prefabs = [
+    ['fxFire', '🔥 Fire VFX'],
+    ['fxSmoke', '💨 Smoke VFX'],
+    ['fxSparks', '✨ Sparks VFX'],
+    ['fxRain', '🌧 Rain VFX'],
+    ['fxSnow', '❄ Snow VFX'],
+    ['fxPortal', '🌀 Magic Portal'],
     ['deck', 'Pergola Deck'],
     ['firepit', 'Stone Fire Pit'],
     ['chair', 'Adirondack Chair'],
@@ -2169,7 +2334,7 @@ function evaluateKeyframesAt(time) {
 function countSceneTriangles() {
   let tris = 0;
   for (const obj of sceneObjects) {
-    if (!obj.visible) continue;
+    if (!obj.visible || obj.userData.isEmitter) continue;
     obj.traverse((c) => {
       if (c.isMesh && c.geometry) {
         const g = c.geometry;
@@ -2280,7 +2445,7 @@ function exportGLB() {
   }
   const group = new THREE.Group();
   for (const o of sceneObjects) {
-    if (!o.isLight) group.add(o.clone(true));
+    if (!o.isLight && !o.userData.isEmitter) group.add(o.clone(true));
   }
   exporter.parse(
     group,
@@ -2648,6 +2813,9 @@ function animate() {
     for (const anim of animationMixers.values()) {
       if (anim.playing) anim.mixer.update(dt);
     }
+    for (const obj of sceneObjects) {
+      if (obj.userData.isEmitter) updateParticleEmitter(obj, dt);
+    }
   }
 
   const viewportVisible = activeWorkspaceMode !== 'script' && activeWorkspaceMode !== 'ui';
@@ -2667,7 +2835,7 @@ function animate() {
       document.getElementById('tl-time-label').textContent = `${tlTime.toFixed(2)}s / ${TL_DURATION.toFixed(2)}s`;
     }
     if (selectedNode && typeof selectedNode !== 'string' && selectionBox.visible) {
-      selectionBox.update();
+      updateSelectionBoxTarget(selectedNode);
     }
   }
 
