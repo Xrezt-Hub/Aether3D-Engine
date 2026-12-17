@@ -38,6 +38,16 @@ function sanitizeSoundName(filename = 'sound') {
     .trim() || 'custom_sound';
 }
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -46,12 +56,10 @@ export class AudioEngine {
     this.masterVolume = 0.8;
     this.noiseBuffer = null;
 
-    // key (lowercase base name) -> { id, name, filename, duration, buffer }
+    // key (lowercase base name) -> { id, name, filename, mimeType, duration, buffer, base64 }
     this.customSounds = new Map();
-    // Active BufferSource nodes for custom audio (enables stop_sound / stopAll)
     this.activeSources = new Set();
 
-    // Unlock Web Audio automatically on first user gesture (required by iOS/Android WebViews)
     const unlock = () => {
       this.ensureContext();
     };
@@ -123,6 +131,18 @@ export class AudioEngine {
     return Array.from(this.customSounds.values());
   }
 
+  exportCustomAudioData() {
+    return this.getCustomSoundsList()
+      .filter((s) => s.base64)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        filename: s.filename,
+        mimeType: s.mimeType || 'audio/mpeg',
+        base64: s.base64
+      }));
+  }
+
   getAllSoundNames() {
     return [
       ...BUILTIN_SOUNDS.map((s) => s.id),
@@ -146,6 +166,7 @@ export class AudioEngine {
     const imported = [];
     for (const file of files) {
       const arrayBuf = await file.arrayBuffer();
+      const base64 = arrayBufferToBase64(arrayBuf);
       const audioBuffer = await ctx.decodeAudioData(arrayBuf.slice(0));
       const cleanName = sanitizeSoundName(file.name);
       const key = cleanName.toLowerCase();
@@ -153,8 +174,10 @@ export class AudioEngine {
         id: key,
         name: cleanName,
         filename: file.name,
+        mimeType: file.type || 'audio/mpeg',
         duration: audioBuffer.duration,
-        buffer: audioBuffer
+        buffer: audioBuffer,
+        base64
       };
       this.customSounds.set(key, entry);
       imported.push(entry);
@@ -185,7 +208,6 @@ export class AudioEngine {
     const stem = raw.replace(/\.[^/.]+$/, '');
     const vol = Math.max(0, Math.min(1.5, Number(volume ?? 0.85)));
 
-    // 1. Check user-imported custom audio first
     const custom = this.customSounds.get(raw) || this.customSounds.get(stem);
     if (custom) {
       const src = ctx.createBufferSource();
@@ -204,7 +226,6 @@ export class AudioEngine {
       return true;
     }
 
-    // 2. Built-in Web Audio synthesizer presets
     const preset = SOUND_ALIASES[stem] || stem;
     return this.playSynthPreset(ctx, preset, vol);
   }
@@ -308,7 +329,6 @@ export class AudioEngine {
         return true;
 
       default:
-        // Fallback pleasant tone if user typed an unknown sound name
         tone('sine', 620, 480, 0.12, 0, 0.2);
         return false;
     }
