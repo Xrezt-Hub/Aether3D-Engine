@@ -71,6 +71,9 @@
 
     <!-- MAIN MENU DROPDOWN -->
     <div id="main-menu-dd" class="studio-menu hidden">
+      <div class="menu-label">Build &amp; Share</div>
+      <button id="menu-build-game" class="menu-build-btn">▶ Build Standalone Game (.html)</button>
+      <div class="menu-sep"></div>
       <div class="menu-label">Scene</div>
       <button id="menu-showcase">Load Backyard Deck Showcase</button>
       <button id="menu-empty">New Empty Studio Floor</button>
@@ -94,6 +97,43 @@
     <input id="audio-import-input" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" multiple class="hidden" />
     <input id="lfs-import-input" type="file" accept=".lfs,.txt" class="hidden" />
 
+    <!-- BUILD STANDALONE GAME MODAL -->
+    <div id="build-game-modal" class="studio-modal-backdrop hidden">
+      <div class="studio-modal">
+        <div class="modal-header">
+          <span>Build Standalone Game (.html)</span>
+          <button id="bg-close" class="close-btn">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="prop-col">
+            <label>Game Title</label>
+            <input id="bg-title" type="text" value="Aether3D Adventure" />
+          </div>
+          <div class="prop-col">
+            <label>Start Screen Subtitle</label>
+            <input id="bg-subtitle" type="text" value="Explore the 3D world, collect points, and test interactive LFS scripts." />
+          </div>
+          <div class="prop-row">
+            <label>Target Graphics</label>
+            <select id="bg-quality">
+              <option value="high" selected>High (2048 Shadows)</option>
+              <option value="medium">Medium (Mobile Fast)</option>
+            </select>
+          </div>
+          <div class="modal-checks">
+            <label><input id="bg-start-screen" type="checkbox" checked /> Include Play Start Screen</label>
+            <label><input id="bg-inc-models" type="checkbox" checked /> Embed Imported 3D Models (.GLB/.OBJ)</label>
+            <label><input id="bg-inc-audio" type="checkbox" checked /> Embed Imported Custom Audio</label>
+          </div>
+          <div id="bg-summary" class="meta-badge"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="bg-preview" class="pill-btn">Open Preview Tab</button>
+          <button id="bg-download" class="pill-btn sw-run-btn">⬇ Download Game (.html)</button>
+        </div>
+      </div>
+    </div>
+
     <!-- QUICK ADD POPOVER (ABOVE + BUTTON) -->
     <div id="quick-add-menu" class="studio-menu quick-add-popover hidden">
       <div class="menu-label">External 3D Model</div>
@@ -116,7 +156,7 @@
       <button data-add="capsule">Capsule</button>
       <button data-add="plane">Floor Plane</button>
       <div class="menu-sep"></div>
-      <div class="menu-label">Architectural & Game</div>
+      <div class="menu-label">Architectural &amp; Game</div>
       <button data-add="deck">Pergola Deck</button>
       <button data-add="firepit">Stone Fire Pit</button>
       <button data-add="chair">Adirondack Chair</button>

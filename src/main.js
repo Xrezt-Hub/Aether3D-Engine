@@ -41,6 +41,7 @@ import {
   updateParticleEmitter,
   disposeEmitter
 } from './engine/particleEmitter.js';
+import { buildStandaloneGameHTML } from './engine/gameExporter.js';
 
 initNativeShell();
 
@@ -1090,7 +1091,6 @@ on update
 end`
   }, false);
 
-  // Live Fire Particle Emitter burning inside the stone fire pit
   addObject('fxFire', {
     name: 'CampfireFX',
     pos: [2.2, 0.32, 3.8],
@@ -1341,6 +1341,82 @@ function redo() {
   showToast('Redo');
 }
 
+// ==================== BUILD STANDALONE HTML GAME MODAL ====================
+function openBuildGameModal() {
+  closePopovers();
+  const modal = document.getElementById('build-game-modal');
+  const scriptsCount = sceneObjects.filter((o) => o.userData.script && o.userData.script.trim()).length;
+  const emittersCount = sceneObjects.filter((o) => o.userData.isEmitter).length;
+  const hudCount = uiManager.elements.length;
+  const modelsCount = getImportedAssetsList().length;
+  const audioCount = audioEngine.getCustomSoundsList().length;
+
+  document.getElementById('bg-summary').innerHTML = `
+    <span>Package</span>
+    <strong>${sceneObjects.length} nodes • ${scriptsCount} scripts • ${emittersCount} VFX • ${hudCount} HUD${modelsCount ? ` • ${modelsCount} 3D` : ''}${audioCount ? ` • ${audioCount} audio` : ''}</strong>
+  `;
+  modal.classList.remove('hidden');
+}
+
+async function runBuildExport(mode = 'download') {
+  const title = document.getElementById('bg-title').value.trim() || 'Aether3D Game';
+  const subtitle = document.getElementById('bg-subtitle').value.trim();
+  const quality = document.getElementById('bg-quality').value || 'high';
+  const showStartScreen = document.getElementById('bg-start-screen').checked;
+  const includeImportedModels = document.getElementById('bg-inc-models').checked;
+  const includeCustomAudio = document.getElementById('bg-inc-audio').checked;
+
+  showToast('Packaging standalone game...');
+  try {
+    const res = await buildStandaloneGameHTML({
+      title,
+      subtitle,
+      showStartScreen,
+      includeImportedModels,
+      includeCustomAudio,
+      quality,
+      sceneData: serializeScene(),
+      worldSettings: {
+        exposure: renderer.toneMappingExposure,
+        fogDensity: scene.fog.density,
+        bloomEnabled,
+        bloomStrength: bloomPass.strength,
+        bloomThreshold: bloomPass.threshold,
+        sunColor: `#${sunLight.color.getHexString()}`,
+        sunIntensity: sunLight.intensity,
+        sunPos: sunLight.position.toArray()
+      },
+      audioEngine
+    });
+
+    for (const w of res.warnings) logOutput(`Build warning: ${w}`);
+    const blob = new Blob([res.html], { type: 'text/html;charset=utf-8' });
+    const kb = Math.round(blob.size / 1024);
+
+    if (mode === 'preview') {
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, '_blank');
+      if (!win) {
+        downloadBlob(blob, res.filename);
+        showToast('Popup blocked — downloaded .html instead');
+      } else {
+        showToast(`Opened preview (${kb} KB)`);
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } else {
+      downloadBlob(blob, res.filename);
+      showToast(`Built ${res.filename} (${kb} KB)`);
+    }
+
+    logOutput(`Built standalone game "${res.filename}" (${kb} KB — ${res.stats.objects} nodes, ${res.stats.scripts} scripts, ${res.stats.emitters} emitters, ${res.stats.hudWidgets} HUD widgets).`);
+    document.getElementById('build-game-modal').classList.add('hidden');
+    hapticImpact('medium');
+  } catch (err) {
+    logOutput(`Build failed: ${err.message}`);
+    showToast(`Build failed: ${err.message}`);
+  }
+}
+
 // ==================== EXPLORER & FILES ====================
 const SVG_GLOBE = `<svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>`;
 const SVG_SUN = `<svg class="ic sm" viewBox="0 0 24 24" style="color:#f59e0b"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
@@ -1435,6 +1511,7 @@ function refreshFilesList() {
     audioName: a.name
   }));
   const files = [
+    { name: 'build.html', note: 'Export Game', isBuild: true },
     ...scriptFiles,
     { name: 'hud.ui', note: `${uiManager.elements.length} widgets`, isHud: true },
     { name: 'scene.json', note: `${sceneObjects.length} nodes` },
@@ -1447,7 +1524,7 @@ function refreshFilesList() {
   for (const f of files) {
     const row = document.createElement('div');
     row.className = 'tree-row';
-    const iconColor = f.scriptObj ? 'color:#60a5fa' : f.isHud ? 'color:#4ade80' : '';
+    const iconColor = f.isBuild ? 'color:#22c55e' : f.scriptObj ? 'color:#60a5fa' : f.isHud ? 'color:#4ade80' : '';
     const iconSvg = f.importId
       ? SVG_MODEL
       : f.audioName
@@ -1461,7 +1538,9 @@ function refreshFilesList() {
       <span style="font-size:10px;color:var(--dim)">${f.note}</span>
     `;
     row.addEventListener('click', () => {
-      if (f.scriptObj) {
+      if (f.isBuild) {
+        openBuildGameModal();
+      } else if (f.scriptObj) {
         selectNode(f.scriptObj);
         setWorkspaceMode('script');
       } else if (f.isHud) {
@@ -1922,7 +2001,6 @@ function renderProperties() {
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
   }
 
-  // PARTICLE EMITTER INSPECTOR
   if (obj.userData.isEmitter && showSection('particle emitter vfx fx fire smoke sparks rain snow portal rate size speed spread gravity color opacity')) {
     const cfg = obj.userData.emitter;
     const sec = document.createElement('div');
@@ -2501,6 +2579,17 @@ document.getElementById('btn-exp-add').addEventListener('click', (e) => {
   e.stopPropagation();
   document.getElementById('quick-add-menu').classList.toggle('hidden');
 });
+
+// Build Game Modal events
+document.getElementById('menu-build-game').addEventListener('click', openBuildGameModal);
+document.getElementById('bg-close').addEventListener('click', () => {
+  document.getElementById('build-game-modal').classList.add('hidden');
+});
+document.getElementById('build-game-modal').addEventListener('click', (e) => {
+  if (e.target.id === 'build-game-modal') e.target.classList.add('hidden');
+});
+document.getElementById('bg-download').addEventListener('click', () => runBuildExport('download'));
+document.getElementById('bg-preview').addEventListener('click', () => runBuildExport('preview'));
 
 // Model, Audio & LFS import triggers
 document.getElementById('menu-import-model').addEventListener('click', triggerModelFilePicker);

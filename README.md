@@ -4,10 +4,11 @@
 
 # Aether3D Engine (Android, iOS & Web)
 
-A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, **LFS (Learn Fast Script)**, **3D Particle VFX Emitters**, a **Web Audio Synth & Sound Engine**, a **2D HUD & UI Overlay Editor**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
+A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with **Three.js (WebGL2 PBR + Soft Shadows + UnrealBloom)**, **Vite**, **LFS (Learn Fast Script)**, **3D Particle VFX Emitters**, a **Web Audio Synth & Sound Engine**, a **2D HUD & UI Overlay Editor**, a **Standalone `.html` Game Exporter**, and **Capacitor 7** for **Android**, **iOS**, and **Web**. Runs 100% offline inside native mobile WebViews with bundled dependencies, hardware acceleration, safe-area layout, multi-touch virtual joystick controls, and native haptic feedback.
 
 ## Features
 
+- **Standalone Playable Game Exporter (`☰ → Build Standalone Game (.html)` or `Files → build.html`):** Package your entire 3D scene (sky, PBR lighting, procedural textures, architectural prefabs, keyframes, and optional embedded `.GLB/.OBJ` models), **3D Particle Emitters**, pre-compiled **LFS & JS scripts**, **2D HUD**, and **Web Audio SFX + embedded custom audio** into a single shareable `.html` game file with a customizable Start Screen, desktop + mobile touch controls, mute/restart/fullscreen bar, and live preview tab.
 - **Configurable 3D Particle Emitter Nodes (`+` Popover & `Assets` Shelf):** Add GPU-accelerated 3D VFX nodes with 6 presets (**Fire**, **Smoke**, **Sparks**, **Rain**, **Snow**, and **Magic Portal**). Tune emit rate, size, speed, spread radius, lifetime, gravity, opacity, start/end colors, and Additive/Normal blending live in **Properties**, and control any emitter dynamically from LFS (`fx_on`, `fx_off`, `fx_preset`, `fx_rate`, `fx_color`). Includes a live `CampfireFX` emitter inside `stone_fire_pit`.
 - **Web Audio Synth Engine & Custom Audio Support (`Audio` Drawer):** Zero-dependency Web Audio synthesizer with 10 built-in game SFX (`jump`, `bounce`, `coin`, `heal`, `hit`, `explosion`, `laser`, `chime`, `click`, `win`), custom `.mp3` / `.wav` / `.ogg` / `.m4a` importing, master volume & top-bar mute controls, automatic Play Mode gameplay SFX, HUD button sound actions, and LFS `play_sound` / `stop_sound` commands.
 - **2D HUD & UI Overlay Editor (`UI` Tab):** Drag-and-drop, touch-friendly 16:9 HUD canvas for designing **Health / Progress Bars**, **Score & Timer Labels** (with live `{score}`, `{coins}`, `{coins_total}`, `{health}`, and `{timer}` tokens), **Interactive Buttons** (with built-in game actions, sound effects, or custom LFS scripts on tap), **Glass Panels**, and **Crosshair Reticles**.
@@ -16,30 +17,6 @@ A high-graphics, landscape pro-studio 3D Game Engine & Creation Suite built with
 - **External 3D Model Importing (`.GLB`, `.GLTF`, `.OBJ`):** Import models via the **Explorer upload button**, **bottom `+` quick-add popover**, **Assets shelf**, **Main Menu**, or **drag-and-drop** onto the viewport. Includes companion `.MTL` / `.BIN` / texture loading, auto-centering & grounding, embedded GLB/GLTF animation clip playback, PBR material overrides with one-click reset, and full Undo/Redo/Duplicate support.
 - **High-End PBR & Studio Lighting**: Real-time `MeshPhysicalMaterial`, `ACESFilmicToneMapping`, `2048×2048` `PCFSoftShadowMap`, `RoomEnvironment` reflections, toggleable `UnrealBloomPass`, 7 procedural PBR textures, and 4 studio lighting presets.
 - **Playable 3D Game Mode**: Tap **▶** to spawn an articulated 3D character with 3rd/1st-person camera toggle, live custom 2D HUD overlay, synthesized gameplay SFX, WASD/Space/Shift desktop controls, native multi-touch joystick + right-side look + Jump/Sprint buttons on Android & iOS, burst VFX particles, and native Capacitor haptics.
-
-## Example LFS Script (3D + Particle VFX + Audio + 2D HUD)
-
-```lfs
-# Flares the campfire emitter, chimes, and awards points when the player walks close
-on start
-    lit = false
-end
-
-on update
-    if player_dist below 4.5
-        fx_rate "CampfireFX", 145
-        if not lit
-            lit = true
-            play_sound "chime"
-            add_score 25
-            say "Campfire roaring! Score: {score}"
-        end
-    else
-        fx_rate "CampfireFX", 65
-        lit = false
-    end
-end
-```
 
 ## App Icon & Splash Screen Pipeline
 
