@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * LFS (Learn Fast Script) — Beginner-Friendly 3D Game Scripting Language
  * Designed to be learned in 2-3 days with plain-English blocks, zero semicolons,
- * string interpolation, human-friendly error messages, native 3D commands, Audio, and 2D HUD hooks.
+ * string interpolation, human-friendly error messages, native 3D commands, Particle FX, Audio, and 2D HUD hooks.
  */
 
 export const LFS_TEMPLATES = [
@@ -34,6 +34,35 @@ on update
     else
         glow 0.0
         lit = false
+    end
+end`
+  },
+  {
+    id: 'fxController',
+    label: 'VFX Fire & Portal',
+    code: `# Switches a Particle Emitter between Fire & Magic Portal on touch
+on start
+    portal_mode = false
+end
+
+on update
+    if player_dist below 5
+        fx_rate 140
+    else
+        fx_rate 55
+    end
+end
+
+on touch
+    portal_mode = not portal_mode
+    if portal_mode
+        fx_preset "portal"
+        play_sound "chime"
+        say "Portal vortex active!"
+    else
+        fx_preset "fire"
+        play_sound "click"
+        say "Back to warm fire!"
     end
 end`
   },
@@ -98,9 +127,12 @@ export const LFS_CHEATSHEET = [
   ['orbit 5, 1.2', 'Orbit origin (radius, speed)'],
   ['color "#38bdf8"', 'Change material color'],
   ['glow 2.0, "#38bdf8"', 'Set emissive glow power & color'],
-  ['burst "#fbbf24", 14', 'Spawn particle burst'],
+  ['burst "#fbbf24", 14', 'Spawn one-shot particle burst'],
+  ['fx_on / fx_off', 'Toggle emitter (or: fx_on "CampfireFX")'],
+  ['fx_preset "portal"', 'Switch preset: fire, smoke, sparks, rain, snow, portal'],
+  ['fx_rate 140', 'Change particle rate (or: fx_rate "CampfireFX", 140)'],
+  ['fx_color "#22d3ee", "#818cf8"', 'Set particle start & end colors'],
   ['play_sound "coin"', 'Play synth SFX or imported audio'],
-  ['play_sound "bgm", 0.6, true', 'Play audio with volume & loop'],
   ['stop_sound', 'Stop playing/looping custom sounds'],
   ['jump_player 18', 'Launch player upward'],
   ['add_score 10', 'Add points to the 2D HUD score'],
@@ -127,6 +159,7 @@ const RESERVED_WORDS = new Set([
   'is', 'above', 'below', 'at', 'least', 'most', 'say', 'spin',
   'move', 'goto', 'float', 'scale', 'color', 'glow', 'orbit',
   'burst', 'jump_player', 'play_sound', 'stop_sound',
+  'fx_on', 'fx_off', 'fx_preset', 'fx_rate', 'fx_color',
   'set_ui', 'add_score', 'set_health', 'heal', 'damage',
   'hide', 'show', 'break', 'continue'
 ]);
@@ -362,9 +395,12 @@ export function transpileLFS(source) {
         continue;
       }
 
+      // Zero-argument standalone commands
       if (raw === 'hide') { currentTarget.push('__lfs.hide();'); continue; }
       if (raw === 'show') { currentTarget.push('__lfs.show();'); continue; }
       if (raw === 'stop_sound') { currentTarget.push('__lfs.stopSound();'); continue; }
+      if (raw === 'fx_on') { currentTarget.push('__lfs.fxOn();'); continue; }
+      if (raw === 'fx_off') { currentTarget.push('__lfs.fxOff();'); continue; }
 
       const spinAxisMatch = raw.match(/^spin\s+([xyz])\s+(.+)$/i);
       if (spinAxisMatch) {
@@ -374,7 +410,7 @@ export function transpileLFS(source) {
         continue;
       }
 
-      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
+      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|fx_on|fx_off|fx_preset|fx_rate|fx_color|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const argsRaw = cmdMatch[2] !== undefined ? cmdMatch[2] : (cmdMatch[3] || '');
@@ -382,6 +418,11 @@ export function transpileLFS(source) {
           jump_player: 'jumpPlayer',
           play_sound: 'playSound',
           stop_sound: 'stopSound',
+          fx_on: 'fxOn',
+          fx_off: 'fxOff',
+          fx_preset: 'fxPreset',
+          fx_rate: 'fxRate',
+          fx_color: 'fxColor',
           set_ui: 'setUi',
           add_score: 'addScore',
           set_health: 'setHealth'
@@ -591,6 +632,36 @@ export function compileLFSScript(source) {
 
       stopSound(name) {
         if (runtimeApi.stopSound) runtimeApi.stopSound(name);
+      },
+
+      fxOn(targetName) {
+        if (runtimeApi.fxControl) runtimeApi.fxControl(obj, targetName, 'on');
+      },
+
+      fxOff(targetName) {
+        if (runtimeApi.fxControl) runtimeApi.fxControl(obj, targetName, 'off');
+      },
+
+      fxPreset(a, b) {
+        if (!runtimeApi.fxControl) return;
+        if (b !== undefined) runtimeApi.fxControl(obj, a, 'preset', b);
+        else runtimeApi.fxControl(obj, null, 'preset', a);
+      },
+
+      fxRate(a, b) {
+        if (!runtimeApi.fxControl) return;
+        if (b !== undefined) runtimeApi.fxControl(obj, a, 'rate', Number(b));
+        else runtimeApi.fxControl(obj, null, 'rate', Number(a));
+      },
+
+      fxColor(a, b, c) {
+        if (!runtimeApi.fxControl) return;
+        if (c !== undefined) runtimeApi.fxControl(obj, a, 'color', { start: b, end: c });
+        else if (b !== undefined && typeof a === 'string' && !a.startsWith('#')) {
+          runtimeApi.fxControl(obj, a, 'color', { start: b });
+        } else {
+          runtimeApi.fxControl(obj, null, 'color', { start: a, end: b });
+        }
       },
 
       setUi(widgetName, value) {

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { hapticImpact } from './mobileBridge.js';
 import { compileLFSScript } from './lfs.js';
+import {
+  applyEmitterPreset,
+  syncEmitterVisuals,
+  setEmitterGizmoVisible
+} from './particleEmitter.js';
 
 export class PlayModeController {
   constructor({ scene, camera, getObjects, uiManager, audioEngine, onToast, onStop, onLog }) {
@@ -59,6 +64,36 @@ export class PlayModeController {
   playSfx(name, volume = 0.8, loop = false) {
     if (this.audioEngine) {
       this.audioEngine.playSound(name, volume, loop);
+    }
+  }
+
+  handleFxControl(sourceObj, targetName, op, payload) {
+    let target = null;
+    if (targetName) {
+      const want = String(targetName).trim().toLowerCase();
+      target = this.getObjects().find((o) => o.userData.isEmitter && o.name.toLowerCase() === want);
+    } else if (sourceObj?.userData?.isEmitter) {
+      target = sourceObj;
+    } else {
+      target = this.getObjects().find((o) => o.userData.isEmitter) || null;
+    }
+    if (!target || !target.userData.emitter) return;
+
+    const cfg = target.userData.emitter;
+    if (op === 'on') {
+      cfg.enabled = true;
+    } else if (op === 'off') {
+      cfg.enabled = false;
+    } else if (op === 'preset') {
+      const key = String(payload || 'fire').trim().toLowerCase().replace(/\s+/g, '');
+      const mapKey = key === 'magicportal' ? 'portal' : key;
+      applyEmitterPreset(target, mapKey);
+    } else if (op === 'rate') {
+      cfg.rate = Math.max(0, Math.min(260, Number(payload) || 0));
+    } else if (op === 'color' && payload) {
+      if (payload.start) cfg.colorStart = payload.start;
+      if (payload.end) cfg.colorEnd = payload.end;
+      syncEmitterVisuals(target);
     }
   }
 
@@ -358,6 +393,7 @@ export class PlayModeController {
       stopSound: (name) => {
         if (this.audioEngine) this.audioEngine.stopSound(name);
       },
+      fxControl: (srcObj, targetName, op, payload) => this.handleFxControl(srcObj, targetName, op, payload),
       getScore: () => this.score,
       setScore: (v) => { this.score = v; },
       addScore: (pts) => { this.score += pts; },
@@ -377,8 +413,12 @@ export class PlayModeController {
         rot: obj.rotation.clone(),
         scale: obj.scale.clone(),
         visible: obj.visible,
-        materials: this.captureMaterialSnapshot(obj)
+        materials: this.captureMaterialSnapshot(obj),
+        emitter: obj.userData.isEmitter ? JSON.parse(JSON.stringify(obj.userData.emitter)) : null
       });
+      if (obj.userData.isEmitter) {
+        setEmitterGizmoVisible(obj, false);
+      }
       obj.userData._basePos = obj.position.clone();
       obj.userData._collected = false;
       if (obj.userData.role === 'coin') this.totalCoins++;
@@ -460,6 +500,11 @@ export class PlayModeController {
           if (ms.emissiveIntensity !== undefined && 'emissiveIntensity' in ms.mat) {
             ms.mat.emissiveIntensity = ms.emissiveIntensity;
           }
+        }
+        if (snap.emitter && obj.userData.isEmitter) {
+          Object.assign(obj.userData.emitter, snap.emitter);
+          syncEmitterVisuals(obj);
+          setEmitterGizmoVisible(obj, true);
         }
       }
       delete obj.userData._collected;
@@ -546,7 +591,8 @@ export class PlayModeController {
       player: this.playerGroup,
       playerPos: this.pos,
       objects,
-      playSound: (name, vol, loop) => this.playSfx(name, vol, loop)
+      playSound: (name, vol, loop) => this.playSfx(name, vol, loop),
+      fxControl: (src, name, op, payload) => this.handleFxControl(src, name, op, payload)
     };
 
     for (const obj of objects) {
@@ -620,6 +666,15 @@ export class PlayModeController {
     for (const obj of objects) {
       if (!obj.visible || obj.isLight) continue;
       const role = obj.userData.role || 'static';
+
+      // Particle emitters act as spherical touch triggers without blocking player movement
+      if (obj.userData.isEmitter) {
+        const triggerRadius = Math.max(1.3, Math.min(3.5, (obj.userData.emitter?.spread || 0.8) + 0.85));
+        if (obj.position.distanceTo(this.pos) < triggerRadius) {
+          this.triggerTouchHook(obj, step);
+        }
+        continue;
+      }
 
       this.tempBox.setFromObject(obj);
       if (this.tempBox.isEmpty()) continue;

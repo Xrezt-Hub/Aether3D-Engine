@@ -17,6 +17,7 @@ const LFS_OPERATORS = new Set([
 const LFS_COMMANDS = new Set([
   'say', 'spin', 'move', 'goto', 'float', 'scale', 'color', 'glow',
   'orbit', 'burst', 'jump_player', 'play_sound', 'stop_sound',
+  'fx_on', 'fx_off', 'fx_preset', 'fx_rate', 'fx_color',
   'set_ui', 'add_score', 'set_health', 'heal', 'damage', 'hide', 'show'
 ]);
 
