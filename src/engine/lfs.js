@@ -195,9 +195,10 @@ function transformCodeChunk(chunk, localVars) {
   s = s.replace(/\bor\b/g, '||');
   s = s.replace(/\bnot\b/g, '!');
 
-  s = s.replace(/(?<![.\w$])([a-zA-Z_]\w*)(?!\s*:)/g, (match, ident) => {
+  // Mobile-safe identifier rewrite without regex lookbehind (compatible with all WebViews)
+  s = s.replace(/(^|[^.\w$])([a-zA-Z_]\w*)(?!\s*:)/g, (match, prefix, ident) => {
     if (BUILTIN_PROPS.has(ident) && !localVars.has(ident)) {
-      return `__lfs.${ident}`;
+      return `${prefix}__lfs.${ident}`;
     }
     return match;
   });

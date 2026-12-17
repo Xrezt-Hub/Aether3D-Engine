@@ -34,6 +34,18 @@ import { CodeEditorController } from './engine/codeEditor.js';
 
 initNativeShell();
 
+// Global error guard so runtime errors are always surfaced visibly instead of silently freezing UI
+window.addEventListener('error', (ev) => {
+  const wrap = document.getElementById('toast-container');
+  if (wrap) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = `Engine error: ${ev.message}`;
+    wrap.appendChild(el);
+    setTimeout(() => el.remove(), 5000);
+  }
+});
+
 const canvas = document.getElementById('viewport-canvas');
 const viewportFrame = document.getElementById('viewport-frame');
 
@@ -55,9 +67,12 @@ scene.fog = new THREE.FogExp2('#6b7788', 0.0042);
 const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 700);
 camera.position.set(11.5, 9.2, 13.5);
 
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+try {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+} catch {
+  // Fallback cleanly if PMREM fails on restricted WebViews
+}
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -95,7 +110,7 @@ gridHelper.material.opacity = 0.22;
 gridHelper.visible = false;
 scene.add(gridHelper);
 
-// Controls & ViewCube
+// Controls & ViewCube (2D Canvas projected — zero extra WebGL context!)
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
 orbit.dampingFactor = 0.075;
@@ -156,6 +171,7 @@ const normalMat = new THREE.MeshNormalMaterial();
 // ==================== LOGGING & TOASTS ====================
 function logOutput(msg) {
   const out = document.getElementById('drawer-output');
+  if (!out) return;
   const now = new Date();
   const ts = now.toTimeString().slice(0, 8);
   const line = document.createElement('div');
@@ -167,6 +183,7 @@ function logOutput(msg) {
 
 function showToast(msg) {
   const wrap = document.getElementById('toast-container');
+  if (!wrap) return;
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = msg;
@@ -193,7 +210,7 @@ const uiManager = new UIOverlayManager({
 
 function refreshUILayersList() {
   const list = document.getElementById('ui-layers-list');
-  if (!list) return;
+  if (!list || !uiManager) return;
   list.innerHTML = '';
 
   const iconFor = (t) => {
@@ -773,7 +790,8 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       roughness: matOpts.roughness,
       clearcoat: matOpts.clearcoat,
       emissive: matOpts.emissive,
-      emissiveIntensity: matOpts.emissiveIntensity
+      emissiveIntensity: matOpts.emissiveIntensity,
+      envMapIntensity: 0.55
     });
 
     if (kind === 'deck') {

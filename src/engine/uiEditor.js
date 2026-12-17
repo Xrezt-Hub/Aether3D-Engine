@@ -309,11 +309,10 @@ function buildWidgetInnerHTML(el, state) {
 
   if (el.type === 'panel') {
     return `
-      <div class="hud-panel-box" style="background:${el.bgColor};border:1px solid ${el.borderColor || 'rgba(255,255,255,0.16)'}33;border-radius:${el.borderRadius}px;"></div>
+      <div class="hud-panel-box" style="background:${el.bgColor};border:1px solid ${el.borderColor || '#ffffff'}33;border-radius:${el.borderRadius}px;"></div>
     `;
   }
 
-  // Crosshair
   const col = el.textColor || '#f8fafc';
   if (el.style === 'dot') {
     return `<div class="hud-crosshair"><span style="width:6px;height:6px;border-radius:50%;background:${col};box-shadow:0 0 6px #000;"></span></div>`;
@@ -331,8 +330,9 @@ function buildWidgetInnerHTML(el, state) {
 
 export class UIOverlayManager {
   constructor({ onSelect, onChange, onAction, onToast, onLog }) {
-    this.elements = [];
-    this.selectedId = null;
+    // Initialize default Action RPG HUD silently (never invoke callbacks inside constructor to avoid TDZ crashes)
+    this.elements = JSON.parse(JSON.stringify(UI_PRESETS.actionRpg));
+    this.selectedId = this.elements[1]?.id || this.elements[0]?.id || null;
     this.snapGrid = true;
     this.showInPlayMode = true;
 
@@ -348,7 +348,7 @@ export class UIOverlayManager {
 
     this.dragState = null;
     this.bindStageEvents();
-    this.loadPreset('actionRpg', false);
+    this.renderEditorCanvas();
   }
 
   getSelected() {
@@ -567,7 +567,6 @@ export class UIOverlayManager {
     }
   }
 
-  /* ==================== LIVE PLAY MODE RUNTIME LAYER ==================== */
   mountRuntime(initialState) {
     if (!this.runtimeLayer) return;
     this.runtimeLayer.innerHTML = '';
@@ -629,9 +628,6 @@ export class UIOverlayManager {
     }
   }
 
-  /**
-   * Called by LFS `set_ui "WidgetName", value` during Play Mode
-   */
   setRuntimeWidgetValue(targetName, value) {
     const key = String(targetName || '').trim().toLowerCase();
     const entry = this.runtimeNodes.get(key);
