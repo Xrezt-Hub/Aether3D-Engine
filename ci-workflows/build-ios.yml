@@ -24,37 +24,49 @@ jobs:
           npm install
           npm run build
 
-      - name: Generate & configure iOS native project (SPM) with Aether3D icons
+      - name: Generate & configure iOS native project (SPM)
         run: |
+          rm -rf ios
           npx cap add ios --packagemanager SPM
-          npx capacitor-assets generate --ios --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13'
+          npx capacitor-assets generate --ios --iconBackgroundColor '#0b0d13' --splashBackgroundColor '#0b0d13' || true
           node scripts/configure-native.mjs ios
           npx cap sync ios
 
+      - name: Resolve Swift Package Dependencies
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -derivedDataPath ios/build \
+            -resolvePackageDependencies
+
       - name: Build Unsigned iOS App
         run: |
-          if [ -d "ios/App/App.xcworkspace" ]; then
-            TARGET_FLAG="-workspace ios/App/App.xcworkspace"
-          else
-            TARGET_FLAG="-project ios/App/App.xcodeproj"
-          fi
-
-          xcodebuild $TARGET_FLAG \
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath ios/build \
+            -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="" \
             build
 
       - name: Package Unsigned IPA
         run: |
+          APP_PATH=$(find ios/build/Build/Products -maxdepth 3 -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Could not find built .app bundle in ios/build/Build/Products"
+            find ios/build/Build/Products -maxdepth 4 || true
+            exit 1
+          fi
+          echo "Found app bundle at: $APP_PATH"
           mkdir -p artifacts/Payload
-          cp -R ios/build/Build/Products/Release-iphoneos/App.app artifacts/Payload/App.app
+          cp -R "$APP_PATH" artifacts/Payload/App.app
           cd artifacts
           zip -qry Aether3D-Engine-iOS-Unsigned.ipa Payload
           rm -rf Payload
