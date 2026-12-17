@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * LFS (Learn Fast Script) — Beginner-Friendly 3D Game Scripting Language
  * Designed to be learned in 2-3 days with plain-English blocks, zero semicolons,
- * string interpolation, human-friendly error messages, and native 3D commands.
+ * string interpolation, human-friendly error messages, native 3D commands, and 2D HUD hooks.
  */
 
 export const LFS_TEMPLATES = [
@@ -51,24 +51,32 @@ end`
   {
     id: 'bounceTrap',
     label: 'Bounce Pad',
-    code: `# Launches the player on touch with particles
+    code: `# Launches the player and adds score on touch
 on update
     spin 0.8
 end
 
 on touch
     jump_player 18
+    add_score 25
     burst "#fbbf24", 18
-    say "Boing! Boosted by {name}"
+    say "Boing! Score is now {score}"
 end`
   },
   {
-    id: 'colorPulse',
-    label: 'Color Pulse',
-    code: `# Pulses glow intensity like an energy beacon
-power = 1.2 + sin(time * 4.0) * 1.0
-glow power, "#f59e0b"
-spin 0.6`
+    id: 'healStation',
+    label: 'Heal Station',
+    code: `# Restores player health & updates HUD on touch
+on update
+    spin 0.7
+    glow 1.4, "#22c55e"
+end
+
+on touch
+    heal 25
+    burst "#22c55e", 16
+    say "Healed! HP is {health}"
+end`
   },
   {
     id: 'orbitCenter',
@@ -89,10 +97,12 @@ export const LFS_CHEATSHEET = [
   ['glow 2.0, "#38bdf8"', 'Set emissive glow power & color'],
   ['burst "#fbbf24", 14', 'Spawn particle burst'],
   ['jump_player 18', 'Launch player upward'],
+  ['add_score 10', 'Add points to the 2D HUD score'],
+  ['heal 20 / damage 15', 'Change player HP on the HUD bar'],
+  ['set_ui "ScoreLabel", "Hi!"', 'Update any 2D HUD widget by name'],
   ['hide / show', 'Toggle visibility'],
   ['say "Hi {name}"', 'Print message to Output console'],
   ['if player_dist below 4 ... end', 'Compare: is, is not, above, below'],
-  ['repeat 5 times ... end', 'Repeat a block N times'],
   ['on start / on update / on touch', 'Lifecycle & touch events']
 ];
 
@@ -101,7 +111,8 @@ const BUILTIN_PROPS = new Set([
   'rot_x', 'rot_y', 'rot_z',
   'scale_x', 'scale_y', 'scale_z',
   'time', 'dt', 'name',
-  'player_dist', 'player_x', 'player_y', 'player_z'
+  'player_dist', 'player_x', 'player_y', 'player_z',
+  'score', 'health'
 ]);
 
 const RESERVED_WORDS = new Set([
@@ -109,7 +120,8 @@ const RESERVED_WORDS = new Set([
   'to', 'return', 'on', 'true', 'false', 'and', 'or', 'not',
   'is', 'above', 'below', 'at', 'least', 'most', 'say', 'spin',
   'move', 'goto', 'float', 'scale', 'color', 'glow', 'orbit',
-  'burst', 'jump_player', 'hide', 'show', 'break', 'continue'
+  'burst', 'jump_player', 'set_ui', 'add_score', 'set_health',
+  'heal', 'damage', 'hide', 'show', 'break', 'continue'
 ]);
 
 function stripComment(line) {
@@ -128,10 +140,6 @@ function stripComment(line) {
   return line;
 }
 
-/**
- * Splits a line into alternating non-string code segments and string literals
- * so keyword/operator transforms never corrupt text inside quotes.
- */
 function transformExpression(expr, localVars = new Set()) {
   let out = '';
   let i = 0;
@@ -155,7 +163,6 @@ function transformExpression(expr, localVars = new Set()) {
       if (j >= expr.length) {
         throw new Error(`Unclosed text quote (${quote}). Add a matching ${quote} at the end.`);
       }
-      // Support {variable} interpolation inside double quotes
       if (quote === '"' && raw.includes('{')) {
         const escaped = raw.replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
         const interpolated = escaped.replace(/\{([^{}]+)\}/g, (_, inner) => {
@@ -178,7 +185,6 @@ function transformExpression(expr, localVars = new Set()) {
 
 function transformCodeChunk(chunk, localVars) {
   let s = chunk;
-  // Natural English comparisons & boolean operators
   s = s.replace(/\bis\s+not\b/g, '!==');
   s = s.replace(/\bat\s+least\b/g, '>=');
   s = s.replace(/\bat\s+most\b/g, '<=');
@@ -189,7 +195,6 @@ function transformCodeChunk(chunk, localVars) {
   s = s.replace(/\bor\b/g, '||');
   s = s.replace(/\bnot\b/g, '!');
 
-  // Rewrite built-in live 3D properties (x, y, z, time, dt, player_dist, etc.) to __lfs.<prop>
   s = s.replace(/(?<![.\w$])([a-zA-Z_]\w*)(?!\s*:)/g, (match, ident) => {
     if (BUILTIN_PROPS.has(ident) && !localVars.has(ident)) {
       return `__lfs.${ident}`;
@@ -209,9 +214,6 @@ function parseCommandArgs(rawArgs, localVars) {
   return transformExpression(trimmed, localVars);
 }
 
-/**
- * Transpiles LFS source code into executable JavaScript with friendly line-accurate errors.
- */
 export function transpileLFS(source) {
   const lines = String(source || '').split(/\r?\n/);
   const blockStack = [];
@@ -244,7 +246,6 @@ export function transpileLFS(source) {
     };
 
     try {
-      // Block closing: end
       if (raw === 'end') {
         if (!blockStack.length) {
           fail('Extra "end" with no matching if, repeat, while, each, to, or on block.');
@@ -260,7 +261,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Event hooks: on start / on update / on touch
       const onMatch = raw.match(/^on\s+(start|update|touch)$/);
       if (onMatch) {
         if (blockStack.length > 0) {
@@ -276,7 +276,6 @@ export function transpileLFS(source) {
         fail(`Unknown event "${raw}". Use "on start", "on update", or "on touch".`);
       }
 
-      // Function definition: to heal(amount)
       const fnMatch = raw.match(/^to\s+([a-zA-Z_]\w*)(?:\s*\(([^)]*)\))?$/);
       if (fnMatch) {
         const fnName = fnMatch[1];
@@ -293,7 +292,6 @@ export function transpileLFS(source) {
 
       const locals = currentLocalScope();
 
-      // Conditionals: if / else if / else
       if (/^if\s+/.test(raw)) {
         const cond = transformExpression(raw.slice(3).trim(), locals);
         if (!cond) fail('Write a condition after "if", like: if player_dist below 4');
@@ -321,7 +319,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Count loop: repeat 5 times
       const repMatch = raw.match(/^repeat\s+(.+?)(?:\s+times)?$/);
       if (repMatch && raw.startsWith('repeat ')) {
         const countExpr = transformExpression(repMatch[1].trim(), locals);
@@ -331,7 +328,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // While loop: while hp above 0
       if (/^while\s+/.test(raw)) {
         const cond = transformExpression(raw.slice(6).trim(), locals);
         const id = loopId++;
@@ -340,7 +336,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Each loop: each item in list
       const eachMatch = raw.match(/^each\s+([a-zA-Z_]\w*)\s+in\s+(.+)$/);
       if (eachMatch) {
         const varName = eachMatch[1];
@@ -350,11 +345,7 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Return / break / continue
-      if (raw === 'return') {
-        currentTarget.push('return;');
-        continue;
-      }
+      if (raw === 'return') { currentTarget.push('return;'); continue; }
       if (/^return\s+/.test(raw)) {
         currentTarget.push(`return ${transformExpression(raw.slice(7).trim(), locals)};`);
         continue;
@@ -364,7 +355,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Built-in 3D Game Commands (statement form: `spin 1.5` or `spin x 1.5`)
       if (raw === 'hide') { currentTarget.push('__lfs.hide();'); continue; }
       if (raw === 'show') { currentTarget.push('__lfs.show();'); continue; }
 
@@ -376,17 +366,22 @@ export function transpileLFS(source) {
         continue;
       }
 
-      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player)(?:\s+(.*)|\((.*)\))$/);
+      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const argsRaw = cmdMatch[2] !== undefined ? cmdMatch[2] : (cmdMatch[3] || '');
-        const jsFn = cmd === 'jump_player' ? 'jumpPlayer' : cmd;
+        const fnMap = {
+          jump_player: 'jumpPlayer',
+          set_ui: 'setUi',
+          add_score: 'addScore',
+          set_health: 'setHealth'
+        };
+        const jsFn = fnMap[cmd] || cmd;
         const parsedArgs = parseCommandArgs(argsRaw, locals);
         currentTarget.push(`__lfs.${jsFn}(${parsedArgs});`);
         continue;
       }
 
-      // Variable assignment: hp = 100  (not ==, !=, <=, >=)
       const assignMatch = raw.match(/^([a-zA-Z_]\w*)\s*=(?!=)\s*(.+)$/);
       if (assignMatch) {
         const varName = assignMatch[1];
@@ -403,7 +398,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Property / index assignment or general expression / function call
       currentTarget.push(`${transformExpression(raw, locals)};`);
     } catch (err) {
       if (err.message.startsWith('Line ')) throw err;
@@ -421,13 +415,11 @@ export function transpileLFS(source) {
     : '';
 
   const hasHooks = hookBodies.start.length || hookBodies.update.length || hookBodies.touch.length;
-  const updateBody = hasHooks
-    ? hookBodies.update.join('\n')
-    : topLevelLines.join('\n');
+  const updateBody = hasHooks ? hookBodies.update.join('\n') : topLevelLines.join('\n');
   const startBody = hasHooks ? [topLevelLines.join('\n'), hookBodies.start.join('\n')].join('\n') : '';
   const touchBody = hookBodies.touch.join('\n');
 
-  const compiledJS = `
+  return `
 const { sin, cos, abs, round, min, max, floor, ceil, sqrt, PI } = Math;
 const random = (a = 0, b = 1) => a + Math.random() * (b - a);
 ${varDecls}
@@ -444,22 +436,18 @@ ${touchBody}
   }
 };
 `;
-
-  return compiledJS;
 }
 
-/**
- * Validates LFS source and returns a factory that binds to a live 3D object + PlayMode context.
- */
 export function compileLFSScript(source) {
   const jsCode = transpileLFS(source);
   const factory = new Function('__lfs', jsCode);
 
   return function createInstance(obj, runtimeApi) {
-    const basePos = obj.position.clone();
+    const basePos = obj ? obj.position.clone() : new THREE.Vector3();
     const state = { dt: 0.016, time: 0, lastSayTime: -999, lastSayMsg: '' };
 
     const setMaterials = (fn) => {
+      if (!obj) return;
       if (obj.isMesh && obj.material) {
         const list = Array.isArray(obj.material) ? obj.material : [obj.material];
         list.forEach(fn);
@@ -473,46 +461,51 @@ export function compileLFSScript(source) {
     };
 
     const lfsBridge = {
-      get x() { return obj.position.x; },
-      set x(v) { obj.position.x = Number(v) || 0; },
-      get y() { return obj.position.y; },
-      set y(v) { obj.position.y = Number(v) || 0; },
-      get z() { return obj.position.z; },
-      set z(v) { obj.position.z = Number(v) || 0; },
+      get x() { return obj ? obj.position.x : 0; },
+      set x(v) { if (obj) obj.position.x = Number(v) || 0; },
+      get y() { return obj ? obj.position.y : 0; },
+      set y(v) { if (obj) obj.position.y = Number(v) || 0; },
+      get z() { return obj ? obj.position.z : 0; },
+      set z(v) { if (obj) obj.position.z = Number(v) || 0; },
 
-      get rot_x() { return obj.rotation.x; },
-      set rot_x(v) { obj.rotation.x = Number(v) || 0; },
-      get rot_y() { return obj.rotation.y; },
-      set rot_y(v) { obj.rotation.y = Number(v) || 0; },
-      get rot_z() { return obj.rotation.z; },
-      set rot_z(v) { obj.rotation.z = Number(v) || 0; },
+      get rot_x() { return obj ? obj.rotation.x : 0; },
+      set rot_x(v) { if (obj) obj.rotation.x = Number(v) || 0; },
+      get rot_y() { return obj ? obj.rotation.y : 0; },
+      set rot_y(v) { if (obj) obj.rotation.y = Number(v) || 0; },
+      get rot_z() { return obj ? obj.rotation.z : 0; },
+      set rot_z(v) { if (obj) obj.rotation.z = Number(v) || 0; },
 
-      get scale_x() { return obj.scale.x; },
-      set scale_x(v) { obj.scale.x = Math.max(0.05, Number(v) || 1); },
-      get scale_y() { return obj.scale.y; },
-      set scale_y(v) { obj.scale.y = Math.max(0.05, Number(v) || 1); },
-      get scale_z() { return obj.scale.z; },
-      set scale_z(v) { obj.scale.z = Math.max(0.05, Number(v) || 1); },
+      get scale_x() { return obj ? obj.scale.x : 1; },
+      set scale_x(v) { if (obj) obj.scale.x = Math.max(0.05, Number(v) || 1); },
+      get scale_y() { return obj ? obj.scale.y : 1; },
+      set scale_y(v) { if (obj) obj.scale.y = Math.max(0.05, Number(v) || 1); },
+      get scale_z() { return obj ? obj.scale.z : 1; },
+      set scale_z(v) { if (obj) obj.scale.z = Math.max(0.05, Number(v) || 1); },
 
       get time() { return state.time; },
       get dt() { return state.dt; },
-      get name() { return obj.name; },
+      get name() { return obj ? obj.name : 'HUD'; },
 
       get player_x() { return runtimeApi.playerPos.x; },
       get player_y() { return runtimeApi.playerPos.y; },
       get player_z() { return runtimeApi.playerPos.z; },
-      get player_dist() { return obj.position.distanceTo(runtimeApi.playerPos); },
+      get player_dist() { return obj ? obj.position.distanceTo(runtimeApi.playerPos) : 0; },
+
+      get score() { return runtimeApi.getScore ? runtimeApi.getScore() : 0; },
+      set score(v) { if (runtimeApi.setScore) runtimeApi.setScore(Number(v) || 0); },
+      get health() { return runtimeApi.getHealth ? runtimeApi.getHealth() : 100; },
+      set health(v) { if (runtimeApi.setHealth) runtimeApi.setHealth(Number(v) || 0); },
 
       say(msg) {
         const text = String(msg ?? '');
-        // Prevent flooding the output console 60 times/sec with identical messages
         if (text === state.lastSayMsg && state.time - state.lastSayTime < 0.8) return;
         state.lastSayMsg = text;
         state.lastSayTime = state.time;
-        runtimeApi.log(`[LFS · ${obj.name}] ${text}`);
+        runtimeApi.log(`[LFS · ${obj ? obj.name : 'HUD'}] ${text}`);
       },
 
       spin(a = 1.2, b) {
+        if (!obj) return;
         if (typeof a === 'string') {
           const spd = Number(b ?? 1.2);
           if (a === 'x') obj.rotation.x += spd * state.dt;
@@ -524,20 +517,23 @@ export function compileLFSScript(source) {
       },
 
       move(dx = 0, dy = 0, dz = 0) {
+        if (!obj) return;
         obj.position.x += (Number(dx) || 0) * state.dt;
         obj.position.y += (Number(dy) || 0) * state.dt;
         obj.position.z += (Number(dz) || 0) * state.dt;
       },
 
       goto(nx = 0, ny = 0, nz = 0) {
-        obj.position.set(Number(nx) || 0, Number(ny) || 0, Number(nz) || 0);
+        if (obj) obj.position.set(Number(nx) || 0, Number(ny) || 0, Number(nz) || 0);
       },
 
       float(height = 0.35, speed = 2.4) {
+        if (!obj) return;
         obj.position.y = basePos.y + Math.sin(state.time * (Number(speed) || 2.4)) * (Number(height) || 0.35);
       },
 
       scale(sx = 1, sy, sz) {
+        if (!obj) return;
         const vx = Math.max(0.05, Number(sx) || 1);
         const vy = sy === undefined ? vx : Math.max(0.05, Number(sy) || 1);
         const vz = sz === undefined ? vx : Math.max(0.05, Number(sz) || 1);
@@ -545,15 +541,14 @@ export function compileLFSScript(source) {
       },
 
       color(hexOrName = '#ffffff') {
+        if (!obj) return;
         const c = new THREE.Color(hexOrName);
-        if (obj.isLight && obj.color) {
-          obj.color.copy(c);
-          return;
-        }
+        if (obj.isLight && obj.color) { obj.color.copy(c); return; }
         setMaterials((m) => { if (m.color) m.color.copy(c); });
       },
 
       glow(power = 1.5, hexOrName) {
+        if (!obj) return;
         const p = Math.max(0, Number(power) || 0);
         const c = hexOrName ? new THREE.Color(hexOrName) : null;
         setMaterials((m) => {
@@ -563,6 +558,7 @@ export function compileLFSScript(source) {
       },
 
       orbit(radius = 5, speed = 1.0) {
+        if (!obj) return;
         const r = Number(radius) || 5;
         const s = Number(speed) || 1;
         obj.position.x = Math.cos(state.time * s) * r;
@@ -571,15 +567,36 @@ export function compileLFSScript(source) {
 
       burst(hexOrName = '#38bdf8', count = 14) {
         const col = new THREE.Color(hexOrName).getHex();
-        runtimeApi.spawnBurst(obj.position.clone().add(new THREE.Vector3(0, 0.6, 0)), col, Math.min(40, Math.max(1, Number(count) || 14)));
+        const origin = obj ? obj.position.clone().add(new THREE.Vector3(0, 0.6, 0)) : runtimeApi.playerPos.clone();
+        runtimeApi.spawnBurst(origin, col, Math.min(40, Math.max(1, Number(count) || 14)));
       },
 
       jumpPlayer(force = 17.5) {
         runtimeApi.launchPlayer(Number(force) || 17.5);
       },
 
-      hide() { obj.visible = false; },
-      show() { obj.visible = true; }
+      setUi(widgetName, value) {
+        if (runtimeApi.setUi) runtimeApi.setUi(widgetName, value);
+      },
+
+      addScore(pts = 10) {
+        if (runtimeApi.addScore) runtimeApi.addScore(Number(pts) || 0);
+      },
+
+      setHealth(hp = 100) {
+        if (runtimeApi.setHealth) runtimeApi.setHealth(Number(hp) || 0);
+      },
+
+      heal(amount = 20) {
+        if (runtimeApi.heal) runtimeApi.heal(Number(amount) || 0);
+      },
+
+      damage(amount = 15) {
+        if (runtimeApi.damage) runtimeApi.damage(Number(amount) || 0);
+      },
+
+      hide() { if (obj) obj.visible = false; },
+      show() { if (obj) obj.visible = true; }
     };
 
     const hooks = factory(lfsBridge);

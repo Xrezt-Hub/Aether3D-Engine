@@ -3,10 +3,11 @@ import { hapticImpact } from './mobileBridge.js';
 import { compileLFSScript } from './lfs.js';
 
 export class PlayModeController {
-  constructor({ scene, camera, getObjects, onToast, onStop, onLog }) {
+  constructor({ scene, camera, getObjects, uiManager, onToast, onStop, onLog }) {
     this.scene = scene;
     this.camera = camera;
     this.getObjects = getObjects;
+    this.uiManager = uiManager;
     this.onToast = onToast;
     this.onStop = onStop;
     this.onLog = onLog || (() => {});
@@ -28,6 +29,9 @@ export class PlayModeController {
     this.elapsed = 0;
     this.coinsCollected = 0;
     this.totalCoins = 0;
+    this.score = 0;
+    this.health = 100;
+    this.maxHealth = 100;
 
     this.keys = new Set();
     this.joyInput = { x: 0, y: 0 };
@@ -43,6 +47,7 @@ export class PlayModeController {
     this.lfsScripts = new Map();
     this.jsScripts = new Map();
     this.touchCooldowns = new Map();
+    this.runtimeApi = null;
 
     this.tempBox = new THREE.Box3();
     this.playerHalf = new THREE.Vector3(0.4, 0.9, 0.4);
@@ -226,12 +231,92 @@ export class PlayModeController {
     return matSnaps;
   }
 
+  getHudState() {
+    const mins = Math.floor(this.elapsed / 60);
+    const secs = Math.floor(this.elapsed % 60);
+    return {
+      coins: this.coinsCollected,
+      coinsTotal: this.totalCoins,
+      score: this.score,
+      health: this.health,
+      maxHealth: this.maxHealth,
+      timer: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+    };
+  }
+
+  respawnPlayer() {
+    this.pos.set(0, 2.0, 8.2);
+    this.vel.set(0, 0, 0);
+    this.health = this.maxHealth;
+    this.updateHud();
+  }
+
+  applyDamage(amount) {
+    this.health = Math.max(0, this.health - Math.max(0, amount));
+    this.spawnBurst(this.pos, 0xef4444, 12);
+    hapticImpact('heavy');
+    if (this.health <= 0) {
+      this.onToast('HP reached 0 — respawned!');
+      this.respawnPlayer();
+    } else {
+      this.updateHud();
+    }
+  }
+
+  applyHeal(amount) {
+    this.health = Math.min(this.maxHealth, this.health + Math.max(0, amount));
+    this.spawnBurst(this.pos, 0x22c55e, 12);
+    hapticImpact('light');
+    this.updateHud();
+  }
+
+  /**
+   * Executes a custom 2D HUD button action while Play Mode is running
+   */
+  handleHudButtonAction(widget) {
+    if (!this.active || this.paused) return;
+    const action = widget.action || 'jump';
+
+    if (action === 'jump') {
+      this.vel.y = 16.5;
+      this.grounded = false;
+      this.spawnBurst(this.pos, 0x38bdf8, 12);
+    } else if (action === 'add_score') {
+      this.score += 10;
+      this.spawnBurst(this.pos, 0xfbbf24, 10);
+    } else if (action === 'heal') {
+      this.applyHeal(20);
+    } else if (action === 'damage') {
+      this.applyDamage(20);
+    } else if (action === 'respawn') {
+      this.respawnPlayer();
+      this.onToast('Respawned!');
+    } else if (action === 'toggle_camera') {
+      this.toggleCameraMode();
+    } else if (action === 'lfs' && widget.lfsCode && widget.lfsCode.trim()) {
+      try {
+        const createLfs = compileLFSScript(widget.lfsCode);
+        const inst = createLfs(null, this.runtimeApi);
+        inst.start();
+        inst.update(0.016, this.elapsed);
+      } catch (err) {
+        this.onLog(`HUD Button LFS error (${widget.name}): ${err.message}`);
+        this.onToast(`Button script error`);
+      }
+    }
+
+    this.updateHud();
+  }
+
   start() {
     this.active = true;
     this.paused = false;
     this.elapsed = 0;
     this.coinsCollected = 0;
     this.totalCoins = 0;
+    this.score = 0;
+    this.health = 100;
+    this.maxHealth = 100;
     this.snapshots.clear();
     this.dynamicVels.clear();
     this.lfsScripts.clear();
@@ -245,7 +330,7 @@ export class PlayModeController {
     this.grounded = false;
     this.jumpsLeft = 2;
 
-    const runtimeApi = {
+    this.runtimeApi = {
       playerPos: this.pos,
       log: (msg) => this.onLog(msg),
       spawnBurst: (origin, colorHex, count) => this.spawnBurst(origin, colorHex, count),
@@ -254,6 +339,16 @@ export class PlayModeController {
         this.grounded = false;
         this.jumpsLeft = 1;
         hapticImpact('heavy');
+      },
+      getScore: () => this.score,
+      setScore: (v) => { this.score = v; },
+      addScore: (pts) => { this.score += pts; },
+      getHealth: () => this.health,
+      setHealth: (hp) => { this.health = THREE.MathUtils.clamp(hp, 0, this.maxHealth); },
+      heal: (amt) => this.applyHeal(amt),
+      damage: (amt) => this.applyDamage(amt),
+      setUi: (name, val) => {
+        if (this.uiManager) this.uiManager.setRuntimeWidgetValue(name, val);
       }
     };
 
@@ -284,7 +379,7 @@ export class PlayModeController {
         } else {
           try {
             const createLfs = compileLFSScript(obj.userData.script);
-            const instance = createLfs(obj, runtimeApi);
+            const instance = createLfs(obj, this.runtimeApi);
             instance.start();
             this.lfsScripts.set(obj.uuid, instance);
           } catch (err) {
@@ -299,6 +394,10 @@ export class PlayModeController {
     this.playerGroup.visible = !this.firstPerson;
     this.playerGroup.position.copy(this.pos);
     this.scene.add(this.playerGroup);
+
+    if (this.uiManager) {
+      this.uiManager.mountRuntime(this.getHudState());
+    }
 
     this.updateHud();
     hapticImpact('medium');
@@ -321,6 +420,7 @@ export class PlayModeController {
     this.touchSprint = false;
 
     if (this.playerGroup) this.scene.remove(this.playerGroup);
+    if (this.uiManager) this.uiManager.unmountRuntime();
 
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
@@ -390,12 +490,13 @@ export class PlayModeController {
   }
 
   updateHud() {
-    document.getElementById('hud-coins').textContent = String(this.coinsCollected);
-    document.getElementById('hud-coins-total').textContent = String(this.totalCoins);
-    const mins = Math.floor(this.elapsed / 60);
-    const secs = Math.floor(this.elapsed % 60);
-    document.getElementById('hud-timer').textContent =
-      `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const state = this.getHudState();
+    document.getElementById('hud-coins').textContent = String(state.coins);
+    document.getElementById('hud-coins-total').textContent = String(state.coinsTotal);
+    document.getElementById('hud-timer').textContent = state.timer;
+    if (this.uiManager) {
+      this.uiManager.updateRuntime(state);
+    }
   }
 
   triggerTouchHook(obj, step) {
@@ -501,6 +602,7 @@ export class PlayModeController {
           obj.userData._collected = true;
           obj.visible = false;
           this.coinsCollected++;
+          this.score += 10;
           this.spawnBurst(center, 0xfbbf24, 14);
           this.triggerTouchHook(obj, step);
           hapticImpact('medium');
@@ -524,10 +626,10 @@ export class PlayModeController {
         if (role === 'trigger') continue;
 
         if (role === 'hazard') {
+          this.applyDamage(25);
           this.pos.set(0, 2.0, 8.2);
           this.vel.set(0, 0, 0);
-          hapticImpact('heavy');
-          this.onToast('Hit hazard — respawned');
+          this.onToast('Hit hazard (-25 HP)');
           break;
         }
         if (role === 'dynamic') {
@@ -579,8 +681,7 @@ export class PlayModeController {
     else if (this.coyoteTime > 0) this.coyoteTime -= step;
 
     if (this.pos.y < -18) {
-      this.pos.set(0, 2.0, 8.2);
-      this.vel.set(0, 0, 0);
+      this.respawnPlayer();
     }
 
     if (this.playerGroup) {
