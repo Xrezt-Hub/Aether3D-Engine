@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * LFS (Learn Fast Script) — Beginner-Friendly 3D Game Scripting Language
  * Designed to be learned in 2-3 days with plain-English blocks, zero semicolons,
- * string interpolation, human-friendly error messages, native 3D commands, Particle FX, Audio, and 2D HUD hooks.
+ * string interpolation, human-friendly error messages, native 3D commands, Volumetric Fog/Rays, Particle FX, Audio, and 2D HUD hooks.
  */
 
 export const LFS_TEMPLATES = [
@@ -63,6 +63,21 @@ on touch
         fx_preset "fire"
         play_sound "click"
         say "Back to warm fire!"
+    end
+end`
+  },
+  {
+    id: 'sunRaysTrigger',
+    label: 'Dramatic Sunrays',
+    code: `# Boosts volumetric fog & golden sunrays when player enters area
+on update
+    if player_dist below 6
+        volumetric_on
+        fog_density 0.032
+        sun_rays 1.6
+    else
+        fog_density 0.016
+        sun_rays 0.85
     end
 end`
   },
@@ -128,6 +143,9 @@ export const LFS_CHEATSHEET = [
   ['color "#38bdf8"', 'Change material color'],
   ['glow 2.0, "#38bdf8"', 'Set emissive glow power & color'],
   ['burst "#fbbf24", 14', 'Spawn one-shot particle burst'],
+  ['volumetric_on / volumetric_off', 'Toggle volumetric fog & light rays'],
+  ['fog_density 0.03', 'Set volumetric fog density (0–0.08)'],
+  ['sun_rays 1.4 / light_rays 1.2', 'Tune sunrays & spot/point light shafts'],
   ['fx_on / fx_off', 'Toggle emitter (or: fx_on "CampfireFX")'],
   ['fx_preset "portal"', 'Switch preset: fire, smoke, sparks, rain, snow, portal'],
   ['fx_rate 140', 'Change particle rate (or: fx_rate "CampfireFX", 140)'],
@@ -160,6 +178,7 @@ const RESERVED_WORDS = new Set([
   'move', 'goto', 'float', 'scale', 'color', 'glow', 'orbit',
   'burst', 'jump_player', 'play_sound', 'stop_sound',
   'fx_on', 'fx_off', 'fx_preset', 'fx_rate', 'fx_color',
+  'volumetric_on', 'volumetric_off', 'fog_density', 'sun_rays', 'light_rays',
   'set_ui', 'add_score', 'set_health', 'heal', 'damage',
   'hide', 'show', 'break', 'continue'
 ]);
@@ -401,6 +420,8 @@ export function transpileLFS(source) {
       if (raw === 'stop_sound') { currentTarget.push('__lfs.stopSound();'); continue; }
       if (raw === 'fx_on') { currentTarget.push('__lfs.fxOn();'); continue; }
       if (raw === 'fx_off') { currentTarget.push('__lfs.fxOff();'); continue; }
+      if (raw === 'volumetric_on') { currentTarget.push('__lfs.volumetricOn();'); continue; }
+      if (raw === 'volumetric_off') { currentTarget.push('__lfs.volumetricOff();'); continue; }
 
       const spinAxisMatch = raw.match(/^spin\s+([xyz])\s+(.+)$/i);
       if (spinAxisMatch) {
@@ -410,7 +431,7 @@ export function transpileLFS(source) {
         continue;
       }
 
-      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|fx_on|fx_off|fx_preset|fx_rate|fx_color|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
+      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|fx_on|fx_off|fx_preset|fx_rate|fx_color|fog_density|sun_rays|light_rays|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const argsRaw = cmdMatch[2] !== undefined ? cmdMatch[2] : (cmdMatch[3] || '');
@@ -423,6 +444,9 @@ export function transpileLFS(source) {
           fx_preset: 'fxPreset',
           fx_rate: 'fxRate',
           fx_color: 'fxColor',
+          fog_density: 'fogDensity',
+          sun_rays: 'sunRays',
+          light_rays: 'lightRays',
           set_ui: 'setUi',
           add_score: 'addScore',
           set_health: 'setHealth'
@@ -662,6 +686,26 @@ export function compileLFSScript(source) {
         } else {
           runtimeApi.fxControl(obj, null, 'color', { start: a, end: b });
         }
+      },
+
+      volumetricOn() {
+        if (runtimeApi.volumetricControl) runtimeApi.volumetricControl('enabled', true);
+      },
+
+      volumetricOff() {
+        if (runtimeApi.volumetricControl) runtimeApi.volumetricControl('enabled', false);
+      },
+
+      fogDensity(val = 0.02) {
+        if (runtimeApi.volumetricControl) runtimeApi.volumetricControl('fogDensity', Number(val));
+      },
+
+      sunRays(val = 1.0) {
+        if (runtimeApi.volumetricControl) runtimeApi.volumetricControl('sunRays', Number(val));
+      },
+
+      lightRays(val = 1.0) {
+        if (runtimeApi.volumetricControl) runtimeApi.volumetricControl('lightRays', Number(val));
       },
 
       setUi(widgetName, value) {

@@ -8,12 +8,13 @@ import {
 } from './particleEmitter.js';
 
 export class PlayModeController {
-  constructor({ scene, camera, getObjects, uiManager, audioEngine, onToast, onStop, onLog }) {
+  constructor({ scene, camera, getObjects, uiManager, audioEngine, volumetricPass, onToast, onStop, onLog }) {
     this.scene = scene;
     this.camera = camera;
     this.getObjects = getObjects;
     this.uiManager = uiManager;
     this.audioEngine = audioEngine;
+    this.volumetricPass = volumetricPass;
     this.onToast = onToast;
     this.onStop = onStop;
     this.onLog = onLog || (() => {});
@@ -47,6 +48,7 @@ export class PlayModeController {
     this.lookLast = { x: 0, y: 0 };
 
     this.snapshots = new Map();
+    this.volumetricSnapshot = null;
     this.dynamicVels = new Map();
     this.particles = [];
     this.particleGeo = new THREE.SphereGeometry(0.1, 6, 6);
@@ -64,6 +66,19 @@ export class PlayModeController {
   playSfx(name, volume = 0.8, loop = false) {
     if (this.audioEngine) {
       this.audioEngine.playSound(name, volume, loop);
+    }
+  }
+
+  handleVolumetricControl(prop, val) {
+    if (!this.volumetricPass) return;
+    if (prop === 'enabled') {
+      this.volumetricPass.enabled = !!val;
+    } else if (prop === 'fogDensity') {
+      this.volumetricPass.settings.fogDensity = Math.max(0, Math.min(0.09, Number(val) || 0));
+    } else if (prop === 'sunRays') {
+      this.volumetricPass.settings.sunRays = Math.max(0, Math.min(3.0, Number(val) || 0));
+    } else if (prop === 'lightRays') {
+      this.volumetricPass.settings.lightRays = Math.max(0, Math.min(3.0, Number(val) || 0));
     }
   }
 
@@ -370,6 +385,13 @@ export class PlayModeController {
     this.jsScripts.clear();
     this.touchCooldowns.clear();
 
+    if (this.volumetricPass) {
+      this.volumetricSnapshot = {
+        enabled: this.volumetricPass.enabled,
+        settings: { ...this.volumetricPass.settings }
+      };
+    }
+
     this.pos.set(0, 1.6, 8.2);
     this.vel.set(0, 0, 0);
     this.yaw = 0;
@@ -394,6 +416,7 @@ export class PlayModeController {
         if (this.audioEngine) this.audioEngine.stopSound(name);
       },
       fxControl: (srcObj, targetName, op, payload) => this.handleFxControl(srcObj, targetName, op, payload),
+      volumetricControl: (prop, val) => this.handleVolumetricControl(prop, val),
       getScore: () => this.score,
       setScore: (v) => { this.score = v; },
       addScore: (pts) => { this.score += pts; },
@@ -418,6 +441,9 @@ export class PlayModeController {
       });
       if (obj.userData.isEmitter) {
         setEmitterGizmoVisible(obj, false);
+      }
+      if (obj.isLight && obj.userData.bulbMesh) {
+        obj.userData.bulbMesh.visible = false;
       }
       obj.userData._basePos = obj.position.clone();
       obj.userData._collected = false;
@@ -481,6 +507,12 @@ export class PlayModeController {
     if (this.uiManager) this.uiManager.unmountRuntime();
     if (this.audioEngine) this.audioEngine.stopAll();
 
+    if (this.volumetricPass && this.volumetricSnapshot) {
+      this.volumetricPass.enabled = this.volumetricSnapshot.enabled;
+      Object.assign(this.volumetricPass.settings, this.volumetricSnapshot.settings);
+      this.volumetricSnapshot = null;
+    }
+
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
       p.mesh.material.dispose();
@@ -506,6 +538,9 @@ export class PlayModeController {
           syncEmitterVisuals(obj);
           setEmitterGizmoVisible(obj, true);
         }
+      }
+      if (obj.isLight && obj.userData.bulbMesh) {
+        obj.userData.bulbMesh.visible = true;
       }
       delete obj.userData._collected;
       delete obj.userData._basePos;
@@ -592,7 +627,8 @@ export class PlayModeController {
       playerPos: this.pos,
       objects,
       playSound: (name, vol, loop) => this.playSfx(name, vol, loop),
-      fxControl: (src, name, op, payload) => this.handleFxControl(src, name, op, payload)
+      fxControl: (src, name, op, payload) => this.handleFxControl(src, name, op, payload),
+      volumetricControl: (prop, val) => this.handleVolumetricControl(prop, val)
     };
 
     for (const obj of objects) {
@@ -667,7 +703,6 @@ export class PlayModeController {
       if (!obj.visible || obj.isLight) continue;
       const role = obj.userData.role || 'static';
 
-      // Particle emitters act as spherical touch triggers without blocking player movement
       if (obj.userData.isEmitter) {
         const triggerRadius = Math.max(1.3, Math.min(3.5, (obj.userData.emitter?.spread || 0.8) + 0.85));
         if (obj.position.distanceTo(this.pos) < triggerRadius) {

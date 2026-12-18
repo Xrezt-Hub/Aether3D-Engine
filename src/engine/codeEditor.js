@@ -18,6 +18,7 @@ const LFS_COMMANDS = new Set([
   'say', 'spin', 'move', 'goto', 'float', 'scale', 'color', 'glow',
   'orbit', 'burst', 'jump_player', 'play_sound', 'stop_sound',
   'fx_on', 'fx_off', 'fx_preset', 'fx_rate', 'fx_color',
+  'volumetric_on', 'volumetric_off', 'fog_density', 'sun_rays', 'light_rays',
   'set_ui', 'add_score', 'set_health', 'heal', 'damage', 'hide', 'show'
 ]);
 
