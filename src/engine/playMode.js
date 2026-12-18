@@ -6,15 +6,17 @@ import {
   syncEmitterVisuals,
   setEmitterGizmoVisible
 } from './particleEmitter.js';
+import { PhysicsWorld } from './physicsWorld.js';
 
 export class PlayModeController {
-  constructor({ scene, camera, getObjects, uiManager, audioEngine, volumetricPass, onToast, onStop, onLog }) {
+  constructor({ scene, camera, getObjects, uiManager, audioEngine, volumetricPass, getWorldGravity, onToast, onStop, onLog }) {
     this.scene = scene;
     this.camera = camera;
     this.getObjects = getObjects;
     this.uiManager = uiManager;
     this.audioEngine = audioEngine;
     this.volumetricPass = volumetricPass;
+    this.getWorldGravity = getWorldGravity || (() => -12.5);
     this.onToast = onToast;
     this.onStop = onStop;
     this.onLog = onLog || (() => {});
@@ -49,7 +51,6 @@ export class PlayModeController {
 
     this.snapshots = new Map();
     this.volumetricSnapshot = null;
-    this.dynamicVels = new Map();
     this.particles = [];
     this.particleGeo = new THREE.SphereGeometry(0.1, 6, 6);
     this.lfsScripts = new Map();
@@ -57,8 +58,19 @@ export class PlayModeController {
     this.touchCooldowns = new Map();
     this.runtimeApi = null;
 
+    this.physics = new PhysicsWorld({
+      gravity: -12.5,
+      onImpact: (obj, impactVel) => {
+        const vol = Math.min(0.7, Math.max(0.14, (impactVel - 2.5) * 0.08));
+        const sfx = obj.userData.kind === 'bouncyBall' ? 'bounce' : 'click';
+        this.playSfx(sfx, vol);
+      }
+    });
+
     this.tempBox = new THREE.Box3();
     this.playerHalf = new THREE.Vector3(0.4, 0.9, 0.4);
+    this.downRay = new THREE.Raycaster();
+    this.downDir = new THREE.Vector3(0, -1, 0);
 
     this.bindInputs();
   }
@@ -79,6 +91,23 @@ export class PlayModeController {
       this.volumetricPass.settings.sunRays = Math.max(0, Math.min(3.0, Number(val) || 0));
     } else if (prop === 'lightRays') {
       this.volumetricPass.settings.lightRays = Math.max(0, Math.min(3.0, Number(val) || 0));
+    }
+  }
+
+  handlePhysicsControl(sourceObj, op, payload) {
+    if (!this.physics) return;
+    if (op === 'push' && sourceObj) {
+      this.physics.applyImpulse(sourceObj, payload[0], payload[1], payload[2]);
+    } else if (op === 'spin' && sourceObj) {
+      this.physics.applySpinImpulse(sourceObj, payload[0], payload[1], payload[2]);
+    } else if (op === 'velocity' && sourceObj) {
+      this.physics.setVelocity(sourceObj, payload[0], payload[1], payload[2]);
+    } else if (op === 'explode') {
+      const origin = sourceObj ? sourceObj.position : this.pos;
+      this.physics.explode(origin, payload[0], payload[1]);
+      hapticImpact('heavy');
+    } else if (op === 'gravity') {
+      this.physics.setGravity(payload);
     }
   }
 
@@ -380,10 +409,12 @@ export class PlayModeController {
     this.health = 100;
     this.maxHealth = 100;
     this.snapshots.clear();
-    this.dynamicVels.clear();
     this.lfsScripts.clear();
     this.jsScripts.clear();
     this.touchCooldowns.clear();
+
+    this.physics.clear();
+    this.physics.setGravity(this.getWorldGravity());
 
     if (this.volumetricPass) {
       this.volumetricSnapshot = {
@@ -417,6 +448,7 @@ export class PlayModeController {
       },
       fxControl: (srcObj, targetName, op, payload) => this.handleFxControl(srcObj, targetName, op, payload),
       volumetricControl: (prop, val) => this.handleVolumetricControl(prop, val),
+      physicsControl: (srcObj, op, payload) => this.handlePhysicsControl(srcObj, op, payload),
       getScore: () => this.score,
       setScore: (v) => { this.score = v; },
       addScore: (pts) => { this.score += pts; },
@@ -430,10 +462,12 @@ export class PlayModeController {
     };
 
     const objects = this.getObjects();
+    let dynamicCount = 0;
     for (const obj of objects) {
       this.snapshots.set(obj.uuid, {
         pos: obj.position.clone(),
         rot: obj.rotation.clone(),
+        quat: obj.quaternion.clone(),
         scale: obj.scale.clone(),
         visible: obj.visible,
         materials: this.captureMaterialSnapshot(obj),
@@ -448,7 +482,9 @@ export class PlayModeController {
       obj.userData._basePos = obj.position.clone();
       obj.userData._collected = false;
       if (obj.userData.role === 'coin') this.totalCoins++;
-      if (obj.userData.role === 'dynamic') this.dynamicVels.set(obj.uuid, new THREE.Vector3());
+
+      const physEntry = this.physics.addObject(obj);
+      if (physEntry?.isDynamic) dynamicCount++;
 
       if (obj.userData.script && obj.userData.script.trim()) {
         const lang = obj.userData.scriptLang || 'lfs';
@@ -474,6 +510,8 @@ export class PlayModeController {
       }
     }
 
+    this.physics.initPlayerProxy(this.pos);
+
     if (!this.playerGroup) this.playerGroup = this.buildPlayerMesh();
     this.playerGroup.visible = !this.firstPerson;
     this.playerGroup.position.copy(this.pos);
@@ -485,7 +523,7 @@ export class PlayModeController {
 
     this.updateHud();
     hapticImpact('medium');
-    this.onLog(`Simulation started (${this.lfsScripts.size} LFS script${this.lfsScripts.size === 1 ? '' : 's'} active).`);
+    this.onLog(`Simulation started (${dynamicCount} rigid bod${dynamicCount === 1 ? 'y' : 'ies'}, ${this.lfsScripts.size} LFS script${this.lfsScripts.size === 1 ? '' : 's'}).`);
   }
 
   setPaused(p) {
@@ -502,6 +540,8 @@ export class PlayModeController {
     this.joyInput.x = 0;
     this.joyInput.y = 0;
     this.touchSprint = false;
+
+    this.physics.clear();
 
     if (this.playerGroup) this.scene.remove(this.playerGroup);
     if (this.uiManager) this.uiManager.unmountRuntime();
@@ -523,6 +563,7 @@ export class PlayModeController {
       const snap = this.snapshots.get(obj.uuid);
       if (snap) {
         obj.position.copy(snap.pos);
+        obj.quaternion.copy(snap.quat);
         obj.rotation.copy(snap.rot);
         obj.scale.copy(snap.scale);
         obj.visible = snap.visible;
@@ -626,6 +667,7 @@ export class PlayModeController {
       player: this.playerGroup,
       playerPos: this.pos,
       objects,
+      physics: this.physics,
       playSound: (name, vol, loop) => this.playSfx(name, vol, loop),
       fxControl: (src, name, op, payload) => this.handleFxControl(src, name, op, payload),
       volumetricControl: (prop, val) => this.handleVolumetricControl(prop, val)
@@ -635,7 +677,7 @@ export class PlayModeController {
       if (!obj.visible && !this.lfsScripts.has(obj.uuid)) continue;
       const role = obj.userData.role || 'static';
       const spin = obj.userData.spinSpeed || 0;
-      if (spin !== 0 && obj.visible) obj.rotation.y += spin * step;
+      if (spin !== 0 && obj.visible && role !== 'dynamic') obj.rotation.y += spin * step;
 
       if (role === 'coin' && obj.visible) {
         obj.rotation.y += 2.2 * step;
@@ -650,6 +692,7 @@ export class PlayModeController {
         obj.position.copy(obj.userData._basePos);
         obj.position[axis] += Math.sin(this.elapsed * speed) * dist;
         platformDeltas.set(obj.uuid, obj.position.clone().sub(prev));
+        this.physics.syncKinematicObject(obj);
       }
 
       const lfs = this.lfsScripts.get(obj.uuid);
@@ -664,6 +707,7 @@ export class PlayModeController {
         const delta = obj.position.clone().sub(prev);
         if (delta.lengthSq() > 0.000001) {
           platformDeltas.set(obj.uuid, delta);
+          this.physics.syncKinematicObject(obj);
         }
       }
 
@@ -672,6 +716,9 @@ export class PlayModeController {
         try { jsFn(obj, step, this.elapsed, api); } catch { /* ignore per-frame */ }
       }
     }
+
+    // Step 3D Rigid-Body Physics World (syncs all dynamic boxes, balls, barrels, dominoes!)
+    this.physics.step(step);
 
     let moveX = this.joyInput.x;
     let moveZ = this.joyInput.y;
@@ -693,11 +740,38 @@ export class PlayModeController {
     const accel = this.grounded ? 14 : 5.5;
     this.vel.x = THREE.MathUtils.lerp(this.vel.x, wishDir.x * speed, Math.min(1, accel * step));
     this.vel.z = THREE.MathUtils.lerp(this.vel.z, wishDir.z * speed, Math.min(1, accel * step));
-    this.vel.y -= 25.0 * step;
+
+    // Scale player gravity smoothly with world gravity (so Zero-G & Moon gravity work for player too!)
+    const playerGrav = this.physics.gravityY === 0 ? -1.5 : this.physics.gravityY * 1.9;
+    this.vel.y += playerGrav * step;
+    if (this.physics.gravityY === 0) {
+      this.vel.y = THREE.MathUtils.clamp(this.vel.y, -4, 8);
+    }
 
     this.pos.addScaledVector(this.vel, step);
     const wasGrounded = this.grounded;
     this.grounded = false;
+
+    // Smooth slope / tilted ramp grounding via downward raycast onto static solids
+    const slopeTargets = [];
+    for (const obj of objects) {
+      if (!obj.visible || obj.isLight || obj.userData.isEmitter) continue;
+      const r = obj.userData.role || 'static';
+      if ((r === 'static' || r === 'moving') && (Math.abs(obj.rotation.x) > 0.04 || Math.abs(obj.rotation.z) > 0.04)) {
+        slopeTargets.push(obj);
+      }
+    }
+    if (slopeTargets.length && this.vel.y <= 0.5) {
+      this.downRay.set(new THREE.Vector3(this.pos.x, this.pos.y + 0.9, this.pos.z), this.downDir);
+      this.downRay.far = 1.25;
+      const hits = this.downRay.intersectObjects(slopeTargets, true);
+      if (hits.length > 0 && hits[0].point.y >= this.pos.y - 0.35) {
+        this.pos.y = hits[0].point.y;
+        if (this.vel.y < 0) this.vel.y = 0;
+        this.grounded = true;
+        this.jumpsLeft = 2;
+      }
+    }
 
     for (const obj of objects) {
       if (!obj.visible || obj.isLight) continue;
@@ -708,6 +782,11 @@ export class PlayModeController {
         if (obj.position.distanceTo(this.pos) < triggerRadius) {
           this.triggerTouchHook(obj, step);
         }
+        continue;
+      }
+
+      // Skip AABB box wall-block on tilted static ramps (handled smoothly by raycast above)
+      if (role === 'static' && (Math.abs(obj.rotation.x) > 0.04 || Math.abs(obj.rotation.z) > 0.04)) {
         continue;
       }
 
@@ -751,10 +830,12 @@ export class PlayModeController {
           this.onToast('Hit hazard (-25 HP)');
           break;
         }
+
         if (role === 'dynamic') {
-          const dv = this.dynamicVels.get(obj.uuid);
-          if (dv) { dv.x += this.vel.x * 0.4; dv.z += this.vel.z * 0.4; }
+          // Kick & push the real 3D rigid body in cannon-es!
+          this.physics.nudgeDynamicByPlayer(obj, this.vel, this.pos);
         }
+
         if (oy <= ox && oy <= oz) {
           const cy = (this.tempBox.min.y + this.tempBox.max.y) * 0.5;
           if (this.pos.y + this.playerHalf.y >= cy) {
@@ -789,13 +870,7 @@ export class PlayModeController {
       }
     }
 
-    for (const [uuid, dv] of this.dynamicVels.entries()) {
-      const obj = objects.find((o) => o.uuid === uuid);
-      if (!obj) continue;
-      obj.position.x += dv.x * step;
-      obj.position.z += dv.z * step;
-      dv.multiplyScalar(Math.max(0, 1 - 6.5 * step));
-    }
+    this.physics.updatePlayerProxy(this.pos, this.vel);
 
     if (wasGrounded && !this.grounded) this.coyoteTime = 0.14;
     else if (this.coyoteTime > 0) this.coyoteTime -= step;

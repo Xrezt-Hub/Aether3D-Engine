@@ -18,6 +18,7 @@
     "@capacitor/haptics": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
     "@capacitor/status-bar": "^7.0.0",
+    "cannon-es": "^0.20.0",
     "three": "0.160.1"
   },
   "devDependencies": {

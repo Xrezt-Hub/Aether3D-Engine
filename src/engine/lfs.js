@@ -3,7 +3,8 @@ import * as THREE from 'three';
 /**
  * LFS (Learn Fast Script) — Beginner-Friendly 3D Game Scripting Language
  * Designed to be learned in 2-3 days with plain-English blocks, zero semicolons,
- * string interpolation, human-friendly error messages, native 3D commands, Volumetric Fog/Rays, Particle FX, Audio, and 2D HUD hooks.
+ * string interpolation, human-friendly error messages, native 3D commands, Rigid-Body Physics,
+ * Volumetric Fog/Rays, Particle FX, Audio, and 2D HUD hooks.
  */
 
 export const LFS_TEMPLATES = [
@@ -13,6 +14,55 @@ export const LFS_TEMPLATES = [
     code: `# Smoothly hover and spin in Play Mode
 spin 1.4
 float 0.35, 2.4`
+  },
+  {
+    id: 'explosionBarrel',
+    label: 'Explosion Barrel',
+    code: `# Touch to trigger a 3D physics blast that launches nearby crates & balls!
+on update
+    pulse = 0.6 + sin(time * 5.0) * 0.4
+    glow pulse, "#ef4444"
+end
+
+on touch
+    explode 14, 20
+    play_sound "explosion"
+    burst "#f97316", 26
+    add_score 50
+    say "BOOM! Physics blast triggered!"
+    hide
+end`
+  },
+  {
+    id: 'zeroGravityPad',
+    label: 'Zero-G Switch',
+    code: `# Toggles between Zero-Gravity and normal Earth gravity on touch!
+on start
+    zero_g = false
+end
+
+on update
+    spin 1.2
+    if zero_g
+        glow 2.0, "#a855f7"
+    else
+        glow 1.2, "#38bdf8"
+    end
+end
+
+on touch
+    zero_g = not zero_g
+    if zero_g
+        set_gravity 0
+        explode 18, 5
+        play_sound "chime"
+        say "Zero Gravity ON!"
+    else
+        set_gravity -12.5
+        play_sound "click"
+        say "Normal Gravity Restored!"
+    end
+end`
   },
   {
     id: 'nearGlow',
@@ -108,33 +158,15 @@ on touch
     burst "#fbbf24", 18
     say "Boing! Score is now {score}"
 end`
-  },
-  {
-    id: 'healStation',
-    label: 'Heal Station',
-    code: `# Restores player health, plays chime & updates HUD
-on update
-    spin 0.7
-    glow 1.4, "#22c55e"
-end
-
-on touch
-    heal 25
-    play_sound "heal"
-    burst "#22c55e", 16
-    say "Healed! HP is {health}"
-end`
-  },
-  {
-    id: 'orbitCenter',
-    label: 'Orbit Origin',
-    code: `# Orbits around the center of the world
-orbit 5.5, 1.1
-spin 2.0`
   }
 ];
 
 export const LFS_CHEATSHEET = [
+  ['push 0, 14, -6', 'Apply physics impulse (X, Y, Z) to dynamic body'],
+  ['spin_impulse 4, 8, 0', 'Apply torque spin kick to dynamic body'],
+  ['set_velocity 0, 10, 0', 'Set exact physics velocity (X, Y, Z)'],
+  ['explode 14, 20', 'Radial physics explosion (radius, force)'],
+  ['set_gravity -1.62', 'Set world gravity (0 = Zero-G, -1.62 = Moon)'],
   ['spin 1.5', 'Rotate smoothly (or: spin x 1.5)'],
   ['float 0.4, 2', 'Hover up & down (height, speed)'],
   ['move 2, 0, 0', 'Move X, Y, Z units per second'],
@@ -149,7 +181,6 @@ export const LFS_CHEATSHEET = [
   ['fx_on / fx_off', 'Toggle emitter (or: fx_on "CampfireFX")'],
   ['fx_preset "portal"', 'Switch preset: fire, smoke, sparks, rain, snow, portal'],
   ['fx_rate 140', 'Change particle rate (or: fx_rate "CampfireFX", 140)'],
-  ['fx_color "#22d3ee", "#818cf8"', 'Set particle start & end colors'],
   ['play_sound "coin"', 'Play synth SFX or imported audio'],
   ['stop_sound', 'Stop playing/looping custom sounds'],
   ['jump_player 18', 'Launch player upward'],
@@ -158,7 +189,6 @@ export const LFS_CHEATSHEET = [
   ['set_ui "ScoreLabel", "Hi!"', 'Update any 2D HUD widget by name'],
   ['hide / show', 'Toggle visibility'],
   ['say "Hi {name}"', 'Print message to Output console'],
-  ['if player_dist below 4 ... end', 'Compare: is, is not, above, below'],
   ['on start / on update / on touch', 'Lifecycle & touch events']
 ];
 
@@ -177,6 +207,7 @@ const RESERVED_WORDS = new Set([
   'is', 'above', 'below', 'at', 'least', 'most', 'say', 'spin',
   'move', 'goto', 'float', 'scale', 'color', 'glow', 'orbit',
   'burst', 'jump_player', 'play_sound', 'stop_sound',
+  'push', 'spin_impulse', 'set_velocity', 'explode', 'set_gravity',
   'fx_on', 'fx_off', 'fx_preset', 'fx_rate', 'fx_color',
   'volumetric_on', 'volumetric_off', 'fog_density', 'sun_rays', 'light_rays',
   'set_ui', 'add_score', 'set_health', 'heal', 'damage',
@@ -414,7 +445,6 @@ export function transpileLFS(source) {
         continue;
       }
 
-      // Zero-argument standalone commands
       if (raw === 'hide') { currentTarget.push('__lfs.hide();'); continue; }
       if (raw === 'show') { currentTarget.push('__lfs.show();'); continue; }
       if (raw === 'stop_sound') { currentTarget.push('__lfs.stopSound();'); continue; }
@@ -431,7 +461,7 @@ export function transpileLFS(source) {
         continue;
       }
 
-      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|fx_on|fx_off|fx_preset|fx_rate|fx_color|fog_density|sun_rays|light_rays|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
+      const cmdMatch = raw.match(/^(say|spin|move|goto|float|scale|color|glow|orbit|burst|jump_player|play_sound|stop_sound|push|spin_impulse|set_velocity|explode|set_gravity|fx_on|fx_off|fx_preset|fx_rate|fx_color|fog_density|sun_rays|light_rays|set_ui|add_score|set_health|heal|damage)(?:\s+(.*)|\((.*)\))$/);
       if (cmdMatch) {
         const cmd = cmdMatch[1];
         const argsRaw = cmdMatch[2] !== undefined ? cmdMatch[2] : (cmdMatch[3] || '');
@@ -439,6 +469,9 @@ export function transpileLFS(source) {
           jump_player: 'jumpPlayer',
           play_sound: 'playSound',
           stop_sound: 'stopSound',
+          spin_impulse: 'spinImpulse',
+          set_velocity: 'setVelocity',
+          set_gravity: 'setGravity',
           fx_on: 'fxOn',
           fx_off: 'fxOff',
           fx_preset: 'fxPreset',
@@ -656,6 +689,26 @@ export function compileLFSScript(source) {
 
       stopSound(name) {
         if (runtimeApi.stopSound) runtimeApi.stopSound(name);
+      },
+
+      push(ix = 0, iy = 8, iz = 0) {
+        if (runtimeApi.physicsControl) runtimeApi.physicsControl(obj, 'push', [ix, iy, iz]);
+      },
+
+      spinImpulse(rx = 0, ry = 6, rz = 0) {
+        if (runtimeApi.physicsControl) runtimeApi.physicsControl(obj, 'spin', [rx, ry, rz]);
+      },
+
+      setVelocity(vx = 0, vy = 0, vz = 0) {
+        if (runtimeApi.physicsControl) runtimeApi.physicsControl(obj, 'velocity', [vx, vy, vz]);
+      },
+
+      explode(radius = 12, force = 18) {
+        if (runtimeApi.physicsControl) runtimeApi.physicsControl(obj, 'explode', [radius, force]);
+      },
+
+      setGravity(g = -12.5) {
+        if (runtimeApi.physicsControl) runtimeApi.physicsControl(obj, 'gravity', Number(g));
       },
 
       fxOn(targetName) {
