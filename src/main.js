@@ -48,6 +48,7 @@ import {
 } from './engine/particleEmitter.js';
 import { buildStandaloneGameHTML } from './engine/gameExporter.js';
 import { RenderOptimizer } from './engine/renderOptimizer.js';
+import { VolumetricPass, VOLUMETRIC_QUALITY } from './engine/volumetrics.js';
 
 initNativeShell();
 
@@ -102,14 +103,6 @@ try {
   // Fallback cleanly if PMREM fails on restricted WebViews
 }
 
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.22, 0.42, 0.92);
-composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
-
-const renderOptimizer = new RenderOptimizer(renderer, () => handleResize());
-
 // Sky & Studio Architectural Lighting
 const sky = createSkySystem();
 scene.add(sky.group);
@@ -132,6 +125,47 @@ sunLight.shadow.camera.bottom = -shadowBound;
 sunLight.shadow.bias = -0.00035;
 sunLight.shadow.normalBias = 0.02;
 scene.add(sunLight);
+
+// ==================== DEPTH-ENABLED COMPOSER + QUARTER-RES VOLUMETRICS ====================
+const sceneObjects = [];
+
+function makeDepthComposerTarget(w, h) {
+  const depthTexture = new THREE.DepthTexture(w, h);
+  depthTexture.format = THREE.DepthFormat;
+  depthTexture.type = THREE.UnsignedIntType;
+  depthTexture.minFilter = THREE.NearestFilter;
+  depthTexture.magFilter = THREE.NearestFilter;
+  return new THREE.WebGLRenderTarget(w, h, {
+    type: THREE.HalfFloatType,
+    depthBuffer: true,
+    stencilBuffer: false,
+    depthTexture
+  });
+}
+
+const composer = new EffectComposer(renderer, makeDepthComposerTarget(800, 600));
+// Give renderTarget2 its own independent DepthTexture so readBuffer & writeBuffer never alias!
+composer.renderTarget2.dispose();
+composer.renderTarget2 = makeDepthComposerTarget(800, 600);
+composer.readBuffer = composer.renderTarget2;
+
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
+
+const volumetricPass = new VolumetricPass({
+  camera,
+  sunLight,
+  getSceneObjects: () => sceneObjects
+});
+composer.addPass(volumetricPass);
+
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(800, 600), 0.22, 0.42, 0.92);
+bloomPass.enabled = false;
+composer.addPass(bloomPass);
+
+composer.addPass(new OutputPass());
+
+const renderOptimizer = new RenderOptimizer(renderer, () => handleResize());
 
 const gridHelper = new THREE.GridHelper(60, 60, 0x3b4252, 0x2a303c);
 gridHelper.position.y = 0.006;
@@ -162,12 +196,12 @@ selectionBox.visible = false;
 scene.add(selectionBox);
 
 // ==================== ENGINE STATE ====================
-const sceneObjects = [];
 const animationMixers = new Map();
 let selectedNode = null;
 let selectedSet = new Set();
 let worldPresetKey = 'studioDaylight';
 let bloomEnabled = false;
+let volumetricEnabled = true;
 let shadingMode = 'rendered';
 const SHADING_ORDER = ['rendered', 'solid', 'wireframe', 'normals'];
 const CAM_VIEWS = ['Persp', 'Top', 'Front', 'Side'];
@@ -182,10 +216,10 @@ let scriptEditor = null;
 let pendingTexTargetObj = null;
 
 const QUALITY_LEVELS = [
-  { label: 'Low', dpr: 1.0, shadows: false, shadowSize: 512 },
-  { label: 'Medium', dpr: 1.35, shadows: true, shadowSize: 1024 },
-  { label: 'High', dpr: 1.75, shadows: true, shadowSize: 2048 },
-  { label: 'Ultra', dpr: 2.0, shadows: true, shadowSize: 2048 }
+  { label: 'Low', dpr: 1.0, shadows: false, shadowSize: 512, volQuality: 'performance' },
+  { label: 'Medium', dpr: 1.35, shadows: true, shadowSize: 1024, volQuality: 'performance' },
+  { label: 'High', dpr: 1.75, shadows: true, shadowSize: 2048, volQuality: 'balanced' },
+  { label: 'Ultra', dpr: 2.0, shadows: true, shadowSize: 2048, volQuality: 'cinematic' }
 ];
 
 const undoStack = [];
@@ -220,6 +254,13 @@ function showToast(msg) {
   el.textContent = msg;
   wrap.appendChild(el);
   setTimeout(() => el.remove(), 2400);
+}
+
+function syncPostProcessFlags() {
+  volumetricPass.enabled = volumetricEnabled;
+  bloomPass.enabled = bloomEnabled;
+  document.getElementById('btn-toggle-volumetric')?.classList.toggle('active-soft', volumetricEnabled);
+  document.getElementById('btn-toggle-bloom')?.classList.toggle('active-soft', bloomEnabled);
 }
 
 function syncEnvIntensityToScene() {
@@ -647,6 +688,7 @@ const playController = new PlayModeController({
   getObjects: () => sceneObjects,
   uiManager,
   audioEngine,
+  volumetricPass,
   onToast: showToast,
   onStop: () => stopPlayMode(),
   onLog: logOutput
@@ -692,6 +734,8 @@ function pausePlayMode() {
 function stopPlayMode() {
   if (!playController.active) return;
   playController.stop();
+  volumetricEnabled = volumetricPass.enabled;
+  syncPostProcessFlags();
   orbit.enabled = true;
   transformControls.visible = true;
   document.getElementById('left-gizmo-pill').classList.remove('hidden');
@@ -734,7 +778,9 @@ function applyWorldPreset(key) {
   bloomEnabled = !!p.bloomDefault;
   bloomPass.strength = p.bloomStrength;
   bloomPass.threshold = p.bloomThreshold;
-  document.getElementById('btn-toggle-bloom').classList.toggle('active-soft', bloomEnabled);
+
+  volumetricPass.applyWorldPreset(key);
+  syncPostProcessFlags();
   renderOptimizer.markShadowsDirty();
 }
 
@@ -744,6 +790,11 @@ function applyQualityLevel(idx) {
   renderOptimizer.setTargetDpr(q.dpr);
   renderer.shadowMap.enabled = q.shadows;
   sunLight.castShadow = q.shadows;
+  volumetricPass.setQuality(q.volQuality);
+  if (qualityIndex === 0) {
+    volumetricEnabled = false;
+    syncPostProcessFlags();
+  }
   if (sunLight.shadow.mapSize.x !== q.shadowSize) {
     sunLight.shadow.mapSize.set(q.shadowSize, q.shadowSize);
     if (sunLight.shadow.map) {
@@ -753,7 +804,7 @@ function applyQualityLevel(idx) {
   }
   renderOptimizer.markShadowsDirty();
   handleResize();
-  logOutput(`Graphics quality set to ${q.label}.`);
+  logOutput(`Graphics quality set to ${q.label} (Volumetric: ${q.volQuality}).`);
 }
 
 // ==================== OBJECT FACTORY & MODEL IMPORTING ====================
@@ -974,6 +1025,7 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       kind: 'pointLight',
       role: 'static',
       bulbMesh: bulb,
+      volumetricIntensity: overrides.volumetricIntensity ?? 1.0,
       keyframes: overrides.keyframes || [],
       script: overrides.script || '',
       scriptLang
@@ -1010,6 +1062,7 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       kind: 'spotLight',
       role: 'static',
       bulbMesh: coneHelper,
+      volumetricIntensity: overrides.volumetricIntensity ?? 1.25,
       keyframes: overrides.keyframes || [],
       script: overrides.script || '',
       scriptLang
@@ -1149,10 +1202,11 @@ function buildModernFoyerShowcase() {
   applyWorldPreset('warmInterior');
   renderer.toneMappingExposure = 1.12;
   envIntensity = 0.65;
+  volumetricEnabled = true;
+  syncPostProcessFlags();
 
   addObject('foyer', { name: 'modern_house_foyer', pos: [0, 0, 0] }, false);
 
-  // Single shadow-casting warm Chandelier SpotLight (cached for 60 FPS!)
   addObject('spotLight', {
     name: 'ChandelierSpot',
     pos: [-0.5, 3.0, -0.5],
@@ -1162,10 +1216,10 @@ function buildModernFoyerShowcase() {
     angle: Math.PI / 2.2,
     penumbra: 0.78,
     decay: 1.5,
-    castShadow: true
+    castShadow: true,
+    volumetricIntensity: 1.35
   }, false);
 
-  // Warm non-shadow fill lights for lamp pools (zero extra shadow passes!)
   addObject('pointLight', {
     name: 'ConsoleLampLight',
     pos: [-3.4, 1.65, 2.35],
@@ -1173,7 +1227,8 @@ function buildModernFoyerShowcase() {
     intensity: 13,
     distance: 9,
     decay: 1.8,
-    castShadow: false
+    castShadow: false,
+    volumetricIntensity: 1.1
   }, false);
 
   addObject('pointLight', {
@@ -1183,7 +1238,8 @@ function buildModernFoyerShowcase() {
     intensity: 16,
     distance: 11,
     decay: 1.7,
-    castShadow: false
+    castShadow: false,
+    volumetricIntensity: 1.15
   }, false);
 
   addObject('pointLight', {
@@ -1193,7 +1249,8 @@ function buildModernFoyerShowcase() {
     intensity: 8,
     distance: 14,
     decay: 1.5,
-    castShadow: false
+    castShadow: false,
+    volumetricIntensity: 0.45
   }, false);
 
   camera.position.set(0.15, 1.78, 5.1);
@@ -1203,14 +1260,16 @@ function buildModernFoyerShowcase() {
   renderOptimizer.markShadowsDirty();
   pushUndoState();
   selectNode(null);
-  showToast('Loaded Modern House Foyer (60 FPS Batched PBR)');
-  logOutput('Loaded Modern House Foyer Realism Benchmark with Static Shadow Caching + AgX Filmic.');
+  showToast('Loaded Modern House Foyer + Volumetric Light Rays');
+  logOutput('Loaded Modern House Foyer with Volumetric Fog, Chandelier SpotLight Shafts & Static Shadow Caching.');
 }
 
 function buildBackyardShowcase() {
   clearScene();
   applyWorldPreset('studioDaylight');
   renderer.toneMappingExposure = 1.05;
+  volumetricEnabled = true;
+  syncPostProcessFlags();
 
   addObject('plane', {
     name: 'Ground',
@@ -1284,7 +1343,7 @@ end`
   renderOptimizer.markShadowsDirty();
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded batched Backyard Deck studio scene with CampfireFX & Static Shadow Caching.');
+  logOutput('Loaded Backyard Deck studio scene with quarter-res Volumetric Fog & Sunrays.');
 }
 
 function buildEmptyFloor() {
@@ -1444,6 +1503,7 @@ function serializeObject(obj) {
     base.distance = obj.distance;
     base.decay = obj.decay;
     base.castShadow = obj.castShadow;
+    base.volumetricIntensity = obj.userData.volumetricIntensity ?? 1.0;
   } else if (obj.isSpotLight) {
     base.color = `#${obj.color.getHexString()}`;
     base.intensity = obj.intensity;
@@ -1452,6 +1512,7 @@ function serializeObject(obj) {
     base.penumbra = obj.penumbra;
     base.decay = obj.decay;
     base.castShadow = obj.castShadow;
+    base.volumetricIntensity = obj.userData.volumetricIntensity ?? 1.25;
   } else if (obj.userData.originalMaterial) {
     const m = obj.userData.originalMaterial;
     base.material = {
@@ -1471,8 +1532,13 @@ function serializeObject(obj) {
 
 function serializeScene() {
   return {
-    version: 6,
+    version: 7,
     worldPreset: worldPresetKey,
+    volumetric: {
+      enabled: volumetricEnabled,
+      qualityKey: volumetricPass.qualityKey,
+      settings: { ...volumetricPass.settings }
+    },
     ui: uiManager.serialize(),
     objects: sceneObjects.map(serializeObject)
   };
@@ -1492,6 +1558,12 @@ function clearScene() {
 function loadSceneData(data, recordUndo = true) {
   clearScene();
   if (data.worldPreset) applyWorldPreset(data.worldPreset);
+  if (data.volumetric) {
+    volumetricEnabled = data.volumetric.enabled !== false;
+    if (data.volumetric.qualityKey) volumetricPass.setQuality(data.volumetric.qualityKey);
+    if (data.volumetric.settings) Object.assign(volumetricPass.settings, data.volumetric.settings);
+    syncPostProcessFlags();
+  }
   if (data.ui) uiManager.deserialize(data.ui);
   for (const item of data.objects || []) addObject(item.kind, item, false);
   renderOptimizer.markShadowsDirty();
@@ -2008,6 +2080,11 @@ function renderProperties() {
     const tmOpts = TONE_MAPPINGS
       .map((t) => `<option value="${t.id}" ${t.id === toneMappingKey ? 'selected' : ''}>${t.label}</option>`)
       .join('');
+    const vqOpts = Object.entries(VOLUMETRIC_QUALITY)
+      .map(([k, v]) => `<option value="${k}" ${k === volumetricPass.qualityKey ? 'selected' : ''}>${v.label}</option>`)
+      .join('');
+    const vs = volumetricPass.settings;
+
     body.innerHTML = `
       <div class="prop-section">
         <div class="prop-section-title">Environment &amp; Realism</div>
@@ -2028,7 +2105,7 @@ function renderProperties() {
           <input id="p-env-ibl" type="range" min="0" max="1.8" step="0.05" value="${envIntensity}" />
         </div>
         <div class="prop-col">
-          <label><span>Fog Density</span><span>${scene.fog.density.toFixed(4)}</span></label>
+          <label><span>Base Distance Fog</span><span>${scene.fog.density.toFixed(4)}</span></label>
           <input id="p-env-fog" type="range" min="0" max="0.025" step="0.0005" value="${scene.fog.density}" />
         </div>
         <div class="prop-row">
@@ -2040,6 +2117,53 @@ function renderProperties() {
           <input id="p-env-bstr" type="range" min="0" max="1.2" step="0.05" value="${bloomPass.strength}" />
         </div>
       </div>
+
+      <div class="prop-section">
+        <div class="prop-section-title">
+          <span>Volumetric Fog &amp; Rays</span>
+          <label style="font-size:10px;display:inline-flex;align-items:center;gap:3px">
+            <input id="p-vol-en" type="checkbox" ${volumetricEnabled ? 'checked' : ''} /> Active
+          </label>
+        </div>
+        <div class="prop-col">
+          <label>Raymarch Quality</label>
+          <select id="p-vol-q">${vqOpts}</select>
+        </div>
+        <div class="prop-row">
+          <label>Fog Tint</label>
+          <input id="p-vol-col" type="color" value="${vs.fogColor}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Volumetric Density</span><span>${vs.fogDensity.toFixed(3)}</span></label>
+          <input id="p-vol-dens" type="range" min="0" max="0.07" step="0.002" value="${vs.fogDensity}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Sunrays (God Rays)</span><span>${vs.sunRays.toFixed(2)}</span></label>
+          <input id="p-vol-sun" type="range" min="0" max="2.5" step="0.05" value="${vs.sunRays}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Spot &amp; Point Light Rays</span><span>${vs.lightRays.toFixed(2)}</span></label>
+          <input id="p-vol-lgt" type="range" min="0" max="2.5" step="0.05" value="${vs.lightRays}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Ray Focus (Scattering)</span><span>${vs.anisotropy.toFixed(2)}</span></label>
+          <input id="p-vol-aniso" type="range" min="0.1" max="0.88" step="0.02" value="${vs.anisotropy}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Fog Height Ceiling</span><span>${vs.fogHeight.toFixed(1)}m</span></label>
+          <input id="p-vol-h" type="range" min="0" max="8" step="0.2" value="${vs.fogHeight}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Height Falloff</span><span>${vs.fogFalloff.toFixed(2)}</span></label>
+          <input id="p-vol-fall" type="range" min="0.04" max="0.6" step="0.02" value="${vs.fogFalloff}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Mist Drift Texture</span><span>${Math.round(vs.mistDrift * 100)}%</span></label>
+          <input id="p-vol-drift" type="range" min="0" max="1" step="0.05" value="${vs.mistDrift}" />
+        </div>
+        <div class="token-hint">Quarter-res IGN raymarch reuses cached shadows for 60 FPS mobile rays.</div>
+      </div>
+
       <div class="prop-section">
         <div class="prop-section-title">Zero-Lag Optimizer</div>
         <div class="prop-row">
@@ -2053,6 +2177,7 @@ function renderProperties() {
         <button id="p-opt-rebake" class="chip-btn accent-chip">Re-Bake Shadows Now</button>
       </div>
     `;
+
     body.querySelector('#p-env-preset').addEventListener('change', (e) => {
       applyWorldPreset(e.target.value);
       refreshFilesList();
@@ -2079,12 +2204,40 @@ function renderProperties() {
     });
     body.querySelector('#p-env-bloom').addEventListener('change', (e) => {
       bloomEnabled = e.target.checked;
-      document.getElementById('btn-toggle-bloom').classList.toggle('active-soft', bloomEnabled);
+      syncPostProcessFlags();
     });
     body.querySelector('#p-env-bstr').addEventListener('input', (e) => {
       bloomPass.strength = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = bloomPass.strength.toFixed(2);
     });
+
+    // Volumetric Fog & Light Rays listeners
+    body.querySelector('#p-vol-en').addEventListener('change', (e) => {
+      volumetricEnabled = e.target.checked;
+      syncPostProcessFlags();
+      showToast(volumetricEnabled ? 'Volumetric Fog & Rays ON' : 'Volumetric Fog & Rays OFF');
+    });
+    body.querySelector('#p-vol-q').addEventListener('change', (e) => {
+      volumetricPass.setQuality(e.target.value);
+      showToast(`Volumetric: ${VOLUMETRIC_QUALITY[e.target.value]?.label || e.target.value}`);
+    });
+    body.querySelector('#p-vol-col').addEventListener('input', (e) => {
+      vs.fogColor = e.target.value;
+    });
+    const bindVol = (sel, key, fmt) => {
+      body.querySelector(sel).addEventListener('input', (e) => {
+        vs[key] = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = fmt(vs[key]);
+      });
+    };
+    bindVol('#p-vol-dens', 'fogDensity', (v) => v.toFixed(3));
+    bindVol('#p-vol-sun', 'sunRays', (v) => v.toFixed(2));
+    bindVol('#p-vol-lgt', 'lightRays', (v) => v.toFixed(2));
+    bindVol('#p-vol-aniso', 'anisotropy', (v) => v.toFixed(2));
+    bindVol('#p-vol-h', 'fogHeight', (v) => `${v.toFixed(1)}m`);
+    bindVol('#p-vol-fall', 'fogFalloff', (v) => v.toFixed(2));
+    bindVol('#p-vol-drift', 'mistDrift', (v) => `${Math.round(v * 100)}%`);
+
     body.querySelector('#p-opt-cache').addEventListener('change', (e) => {
       renderOptimizer.setShadowCaching(e.target.checked);
       showToast(e.target.checked ? 'Static Shadow Caching ON (Fast)' : 'Live Per-Frame Shadows');
@@ -2124,6 +2277,10 @@ function renderProperties() {
           <label><span>Sun Z Angle</span><span>${sunLight.position.z.toFixed(0)}</span></label>
           <input id="p-sun-z" type="range" min="-45" max="45" step="1" value="${sunLight.position.z}" />
         </div>
+        <div class="prop-col">
+          <label><span>Sunrays Intensity</span><span>${volumetricPass.settings.sunRays.toFixed(2)}</span></label>
+          <input id="p-sun-rays" type="range" min="0" max="2.5" step="0.05" value="${volumetricPass.settings.sunRays}" />
+        </div>
       </div>
     `;
     body.querySelector('#p-sun-col').addEventListener('input', (e) => sunLight.color.set(e.target.value));
@@ -2142,6 +2299,10 @@ function renderProperties() {
         syncSunDir();
       });
     }
+    body.querySelector('#p-sun-rays').addEventListener('input', (e) => {
+      volumetricPass.settings.sunRays = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = volumetricPass.settings.sunRays.toFixed(2);
+    });
     return;
   }
 
@@ -2238,15 +2399,17 @@ function renderProperties() {
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
   }
 
-  // POINT LIGHT & SPOT LIGHT INSPECTOR
-  if ((obj.isPointLight || obj.isSpotLight) && showSection('light color intensity distance decay shadow spot cone angle penumbra')) {
+  // POINT LIGHT & SPOT LIGHT INSPECTOR (with Per-Light Volumetric Rays control!)
+  if ((obj.isPointLight || obj.isSpotLight) && showSection('light color intensity distance decay shadow spot cone angle penumbra volumetric rays')) {
     const isSpot = !!obj.isSpotLight;
+    const volMul = obj.userData.volumetricIntensity ?? (isSpot ? 1.25 : 1.0);
     const sec = document.createElement('div');
     sec.className = 'prop-section';
     sec.innerHTML = `
       <div class="prop-section-title">${isSpot ? 'Spot Light' : 'Point Light'}</div>
       <div class="prop-row"><label>Color</label><input id="l-col" type="color" value="#${obj.color.getHexString()}" /></div>
       <div class="prop-col"><label><span>Intensity</span><span>${obj.intensity.toFixed(1)}</span></label><input id="l-int" type="range" min="0" max="80" step="0.5" value="${obj.intensity}" /></div>
+      <div class="prop-col"><label><span>Volumetric Rays</span><span>${volMul.toFixed(2)}x</span></label><input id="l-vol" type="range" min="0" max="2.5" step="0.05" value="${volMul}" /></div>
       <div class="prop-col"><label><span>Range Distance</span><span>${obj.distance.toFixed(1)}</span></label><input id="l-dist" type="range" min="2" max="50" step="0.5" value="${obj.distance || 18}" /></div>
       <div class="prop-col"><label><span>Falloff Decay</span><span>${obj.decay.toFixed(1)}</span></label><input id="l-dec" type="range" min="0.5" max="3" step="0.1" value="${obj.decay}" /></div>
       ${isSpot ? `
@@ -2257,7 +2420,7 @@ function renderProperties() {
         <label>Cast Shadows (Cached)</label>
         <input id="l-shd" type="checkbox" ${obj.castShadow ? 'checked' : ''} />
       </div>
-      <div class="token-hint">Tip: Keep shadows on 1–2 hero lights for locked 60 FPS on mobile.</div>
+      <div class="token-hint">SpotLights with shadows enabled cast true shadow-cut volumetric beams!</div>
     `;
     body.appendChild(sec);
     sec.querySelector('#l-col').addEventListener('input', (e) => {
@@ -2267,6 +2430,10 @@ function renderProperties() {
     sec.querySelector('#l-int').addEventListener('input', (e) => {
       obj.intensity = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = obj.intensity.toFixed(1);
+    });
+    sec.querySelector('#l-vol').addEventListener('input', (e) => {
+      obj.userData.volumetricIntensity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = `${obj.userData.volumetricIntensity.toFixed(2)}x`;
     });
     sec.querySelector('#l-dist').addEventListener('input', (e) => {
       obj.distance = Number(e.target.value);
@@ -3104,9 +3271,17 @@ document.getElementById('btn-space').addEventListener('click', (e) => {
 
 document.getElementById('btn-focus').addEventListener('click', () => focusOnObject(selectedNode));
 
-document.getElementById('btn-toggle-bloom').addEventListener('click', (e) => {
+document.getElementById('btn-toggle-volumetric').addEventListener('click', () => {
+  volumetricEnabled = !volumetricEnabled;
+  syncPostProcessFlags();
+  if (selectedNode === 'environment') renderProperties();
+  showToast(`Volumetric Fog & Rays: ${volumetricEnabled ? 'ON' : 'OFF'}`);
+});
+
+document.getElementById('btn-toggle-bloom').addEventListener('click', () => {
   bloomEnabled = !bloomEnabled;
-  e.currentTarget.classList.toggle('active-soft', bloomEnabled);
+  syncPostProcessFlags();
+  if (selectedNode === 'environment') renderProperties();
   showToast(`Bloom: ${bloomEnabled ? 'ON' : 'OFF'}`);
 });
 
@@ -3194,6 +3369,7 @@ function handleResize() {
   renderer.setSize(w, h, false);
   composer.setSize(w, h);
   bloomPass.setSize(w, h);
+  volumetricPass.setSize(Math.floor(w * renderer.getPixelRatio()), Math.floor(h * renderer.getPixelRatio()));
 }
 window.addEventListener('resize', handleResize);
 new ResizeObserver(handleResize).observe(viewportFrame);
@@ -3273,8 +3449,9 @@ function animate() {
       isDragging: transformControls.dragging
     });
 
-    if (bloomEnabled && shadingMode === 'rendered') {
-      composer.render();
+    const useComposer = shadingMode === 'rendered' && (volumetricPass.enabled || bloomPass.enabled);
+    if (useComposer) {
+      composer.render(dt);
     } else {
       renderer.render(scene, camera);
     }
