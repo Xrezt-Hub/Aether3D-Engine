@@ -75,6 +75,7 @@
       <button id="menu-build-game" class="menu-build-btn">▶ Build Standalone Game (.html)</button>
       <div class="menu-sep"></div>
       <div class="menu-label">Scene</div>
+      <button id="menu-physics-playground" class="menu-highlight">Load Physics Playground (Rigid Bodies)</button>
       <button id="menu-interior-foyer" class="menu-highlight">Load Modern House Foyer (Realism)</button>
       <button id="menu-showcase">Load Backyard Deck Showcase</button>
       <button id="menu-empty">New Empty Studio Floor</button>
@@ -141,6 +142,13 @@
       <div class="menu-label">External 3D Model</div>
       <button id="btn-pop-import-model" class="menu-highlight">⬆ Import .GLB / .GLTF / .OBJ...</button>
       <div class="menu-sep"></div>
+      <div class="menu-label">Physics Rigid Bodies</div>
+      <button data-add="bouncyBall">⚽ Bouncy Ball (Dynamic)</button>
+      <button data-add="crate">📦 Physics Crate (Dynamic)</button>
+      <button data-add="barrel">🛢 Physics Barrel (Dynamic)</button>
+      <button data-add="domino">🧱 Domino Slab (Dynamic)</button>
+      <button data-add="ramp">📐 Tilted Ramp (Static)</button>
+      <div class="menu-sep"></div>
       <div class="menu-label">Lighting</div>
       <button data-add="pointLight">💡 Point Light</button>
       <button data-add="spotLight">🔦 Spot Light</button>
@@ -170,7 +178,6 @@
       <button data-add="jumppad">Jump Pad</button>
       <button data-add="coin">Collectible Coin</button>
       <button data-add="movingPlatform">Moving Platform</button>
-      <button data-add="crate">Pushable Crate</button>
     </div>
 
     <!-- MAIN 3-COLUMN STUDIO WORKSPACE -->
@@ -294,7 +301,7 @@
             <button id="btn-del" title="Delete Selected (Del)">
               <svg class="ic" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
             </button>
-            <button id="btn-quick-add" class="add-circle-btn" title="Add Object / Light / VFX / Import Model">
+            <button id="btn-quick-add" class="add-circle-btn" title="Add Object / Physics / Light / VFX / Import">
               <svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
             <button id="btn-dup" title="Duplicate Selected (Shift+D)">
@@ -411,7 +418,7 @@
                     autocomplete="off"
                     autocorrect="off"
                     wrap="off"
-                    placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    jump_player 18&#10;    play_sound &quot;bounce&quot;&#10;    add_score 10&#10;    say &quot;Boing!&quot;&#10;end"
+                    placeholder="# Write LFS (Learn Fast Script) here!&#10;spin 1.4&#10;float 0.35, 2.4&#10;&#10;on touch&#10;    explode 14, 18&#10;    play_sound &quot;explosion&quot;&#10;    add_score 25&#10;    say &quot;BOOM!&quot;&#10;end"
                   ></textarea>
                 </div>
               </div>

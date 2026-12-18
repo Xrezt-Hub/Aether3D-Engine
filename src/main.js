@@ -49,6 +49,7 @@ import {
 import { buildStandaloneGameHTML } from './engine/gameExporter.js';
 import { RenderOptimizer } from './engine/renderOptimizer.js';
 import { VolumetricPass, VOLUMETRIC_QUALITY } from './engine/volumetrics.js';
+import { GRAVITY_PRESETS } from './engine/physicsWorld.js';
 
 initNativeShell();
 
@@ -144,7 +145,6 @@ function makeDepthComposerTarget(w, h) {
 }
 
 const composer = new EffectComposer(renderer, makeDepthComposerTarget(800, 600));
-// Give renderTarget2 its own independent DepthTexture so readBuffer & writeBuffer never alias!
 composer.renderTarget2.dispose();
 composer.renderTarget2 = makeDepthComposerTarget(800, 600);
 composer.readBuffer = composer.renderTarget2;
@@ -200,6 +200,7 @@ const animationMixers = new Map();
 let selectedNode = null;
 let selectedSet = new Set();
 let worldPresetKey = 'studioDaylight';
+let worldGravity = -12.5;
 let bloomEnabled = false;
 let volumetricEnabled = true;
 let shadingMode = 'rendered';
@@ -689,6 +690,7 @@ const playController = new PlayModeController({
   uiManager,
   audioEngine,
   volumetricPass,
+  getWorldGravity: () => worldGravity,
   onToast: showToast,
   onStop: () => stopPlayMode(),
   onLog: logOutput
@@ -819,12 +821,18 @@ const FX_KIND_MAP = {
 
 function createGeometry(kind) {
   switch (kind) {
-    case 'sphere': return new THREE.SphereGeometry(0.85, 36, 24);
-    case 'cylinder': return new THREE.CylinderGeometry(0.75, 0.75, 1.5, 32);
+    case 'sphere':
+    case 'bouncyBall':
+      return new THREE.SphereGeometry(0.65, 32, 22);
+    case 'cylinder':
+    case 'barrel':
+      return new THREE.CylinderGeometry(0.58, 0.58, 1.35, 28);
     case 'cone': return new THREE.ConeGeometry(0.8, 1.6, 32);
     case 'torus': return new THREE.TorusGeometry(0.85, 0.25, 22, 48);
     case 'capsule': return new THREE.CapsuleGeometry(0.5, 0.75, 12, 24);
     case 'plane': return new THREE.BoxGeometry(28, 0.3, 28);
+    case 'ramp': return new THREE.BoxGeometry(4.5, 0.28, 7.5);
+    case 'domino': return new THREE.BoxGeometry(1.1, 2.2, 0.28);
     case 'box':
     default:
       return new THREE.BoxGeometry(1.4, 1.4, 1.4);
@@ -966,6 +974,12 @@ function addObject(kind, overrides = {}, recordUndo = true) {
         triCount: inst.entry.triCount,
         clips: inst.entry.animations || [],
         role,
+        mass: overrides.mass ?? 3.0,
+        restitution: overrides.restitution ?? 0.2,
+        friction: overrides.friction ?? 0.5,
+        damping: overrides.damping ?? 0.08,
+        lockRotation: !!overrides.lockRotation,
+        colliderShape: overrides.colliderShape || 'auto',
         jumpForce: overrides.jumpForce ?? 17.5,
         moveAxis: overrides.moveAxis || 'x',
         moveDistance: overrides.moveDistance ?? 4,
@@ -1081,6 +1095,12 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       uvRepeat: 2
     };
 
+    let defaultMass = 2.5;
+    let defaultRest = 0.22;
+    let defaultFric = 0.48;
+    let defaultDamp = 0.06;
+    let defaultRot = null;
+
     if (kind === 'jumppad') {
       role = 'jumppad';
       Object.assign(matOpts, { color: '#3b82f6', emissive: '#2563eb', emissiveIntensity: 0.9, roughness: 0.25 });
@@ -1091,8 +1111,35 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       role = 'moving';
       Object.assign(matOpts, { color: '#64748b', metalness: 0.3, roughness: 0.45 });
     } else if (kind === 'crate') {
-      role = 'dynamic';
-      Object.assign(matOpts, { color: '#a07958', roughness: 0.75, texture: 'wood', uvRepeat: 1 });
+      role = overrides.role || 'dynamic';
+      defaultMass = 3.0;
+      defaultRest = 0.18;
+      defaultFric = 0.55;
+      Object.assign(matOpts, { color: '#b48358', roughness: 0.72, texture: 'wood', uvRepeat: 1 });
+    } else if (kind === 'bouncyBall') {
+      role = overrides.role || 'dynamic';
+      defaultMass = 1.4;
+      defaultRest = 0.88;
+      defaultFric = 0.25;
+      defaultDamp = 0.02;
+      Object.assign(matOpts, { color: '#38bdf8', metalness: 0.15, roughness: 0.2, clearcoat: 0.85 });
+    } else if (kind === 'barrel') {
+      role = overrides.role || 'dynamic';
+      defaultMass = 4.2;
+      defaultRest = 0.25;
+      defaultFric = 0.42;
+      Object.assign(matOpts, { color: '#dc2626', metalness: 0.65, roughness: 0.35, texture: 'metal', uvRepeat: 1 });
+    } else if (kind === 'domino') {
+      role = overrides.role || 'dynamic';
+      defaultMass = 1.8;
+      defaultRest = 0.15;
+      defaultFric = 0.5;
+      Object.assign(matOpts, { color: '#e2e8f0', metalness: 0.08, roughness: 0.38, clearcoat: 0.3 });
+    } else if (kind === 'ramp') {
+      role = overrides.role || 'static';
+      defaultFric = 0.25;
+      defaultRot = [0.3, 0, 0];
+      Object.assign(matOpts, { color: '#64748b', metalness: 0.35, roughness: 0.42, texture: 'grid', uvRepeat: 2 });
     }
 
     Object.assign(matOpts, overrides.material || {});
@@ -1124,13 +1171,25 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       if (kind === 'jumppad') mesh.scale.set(1.3, 0.18, 1.3);
       else if (kind === 'coin') mesh.scale.set(0.45, 0.45, 0.45);
       else if (kind === 'movingPlatform') mesh.scale.set(2.2, 0.24, 1.6);
+      else if (kind === 'crate') mesh.scale.set(0.85, 0.85, 0.85);
       obj = mesh;
     }
 
     if (overrides.scale) obj.scale.set(...overrides.scale);
-    if (overrides.pos) obj.position.set(...overrides.pos);
-    else obj.position.set(0, kind === 'plane' ? -0.15 : (kind === 'deck' || kind === 'firepit' || kind === 'chair' ? 0 : 0.75), 0);
+    if (overrides.pos) {
+      obj.position.set(...overrides.pos);
+    } else {
+      const yPos =
+        kind === 'plane' ? -0.15
+          : (kind === 'deck' || kind === 'firepit' || kind === 'chair') ? 0
+            : kind === 'bouncyBall' ? 3.5
+              : kind === 'domino' ? 1.15
+                : kind === 'ramp' ? 1.1
+                  : 1.0;
+      obj.position.set(0, yPos, 0);
+    }
     if (overrides.rot) obj.rotation.set(...overrides.rot);
+    else if (defaultRot) obj.rotation.set(...defaultRot);
 
     obj.userData = {
       kind,
@@ -1138,6 +1197,12 @@ function addObject(kind, overrides = {}, recordUndo = true) {
       originalMaterial: mat,
       textureId: matOpts.texture,
       uvRepeat: matOpts.uvRepeat,
+      mass: overrides.mass ?? defaultMass,
+      restitution: overrides.restitution ?? defaultRest,
+      friction: overrides.friction ?? defaultFric,
+      damping: overrides.damping ?? defaultDamp,
+      lockRotation: !!overrides.lockRotation,
+      colliderShape: overrides.colliderShape || 'auto',
       jumpForce: overrides.jumpForce ?? 17.5,
       moveAxis: overrides.moveAxis || 'x',
       moveDistance: overrides.moveDistance ?? 4,
@@ -1197,6 +1262,162 @@ function triggerModelFilePicker() {
 }
 
 // ==================== SHOWCASE SCENES ====================
+function buildPhysicsPlayground() {
+  clearScene();
+  applyWorldPreset('goldenHour');
+  worldGravity = -12.5;
+  renderer.toneMappingExposure = 1.08;
+  volumetricEnabled = true;
+  syncPostProcessFlags();
+
+  // Wide Prototype Floor
+  addObject('plane', {
+    name: 'Ground',
+    pos: [0, -0.15, 0],
+    scale: [1.6, 1, 1.6],
+    castShadow: false,
+    friction: 0.55,
+    restitution: 0.25,
+    material: { color: '#94a3b8', metalness: 0.08, roughness: 0.72, texture: 'grid', uvRepeat: 6 }
+  }, false);
+
+  // Stackable 6-Crate Pyramid (center)
+  const pyramidCoords = [
+    [-1.25, 0.65, -1.5], [0, 0.65, -1.5], [1.25, 0.65, -1.5],
+    [-0.62, 1.88, -1.5], [0.62, 1.88, -1.5],
+    [0, 3.12, -1.5]
+  ];
+  pyramidCoords.forEach(([x, y, z], idx) => {
+    addObject('crate', {
+      name: `Crate_${idx + 1}`,
+      pos: [x, y, z],
+      role: 'dynamic',
+      mass: 2.2,
+      restitution: 0.2,
+      friction: 0.55
+    }, false);
+  });
+
+  // Explosive Red Barrel right in front of the crate pyramid!
+  addObject('barrel', {
+    name: 'ExplosionBarrel',
+    pos: [0, 0.72, 1.6],
+    role: 'dynamic',
+    mass: 3.5,
+    scriptLang: 'lfs',
+    script: `# Touch to trigger a real 3D physics blast!
+on update
+    pulse = 0.5 + sin(time * 6.0) * 0.45
+    glow pulse, "#ef4444"
+end
+
+on touch
+    explode 16, 22
+    play_sound "explosion"
+    burst "#f97316", 28
+    add_score 50
+    say "BOOM! Crates launched!"
+    hide
+end`
+  }, false);
+
+  // Tilted Ramp + Rolling Chrome/Gold Physics Spheres on the right
+  addObject('ramp', {
+    name: 'MarbleRamp',
+    pos: [5.6, 1.25, -2.5],
+    rot: [0.34, 0, 0],
+    role: 'static',
+    friction: 0.12
+  }, false);
+
+  addObject('bouncyBall', {
+    name: 'ChromeBall',
+    pos: [5.0, 3.6, -4.5],
+    mass: 2.8,
+    restitution: 0.78,
+    material: { color: '#e2e8f0', metalness: 1.0, roughness: 0.08, clearcoat: 0.8 }
+  }, false);
+
+  addObject('bouncyBall', {
+    name: 'GoldBall',
+    pos: [6.2, 4.1, -5.0],
+    mass: 3.2,
+    restitution: 0.85,
+    material: { color: '#fbbf24', metalness: 0.95, roughness: 0.16, clearcoat: 0.5 }
+  }, false);
+
+  // 6-Piece Domino Chain on the left
+  for (let i = 0; i < 6; i++) {
+    addObject('domino', {
+      name: `Domino_${i + 1}`,
+      pos: [-4.8, 1.12, 3.2 - i * 1.28],
+      role: 'dynamic',
+      mass: 1.6,
+      friction: 0.45,
+      material: { color: i % 2 === 0 ? '#f8fafc' : '#38bdf8', roughness: 0.35, clearcoat: 0.35 }
+    }, false);
+  }
+
+  // Bouncy Neon Balls near spawn to kick around
+  addObject('bouncyBall', {
+    name: 'BouncyOrb_1',
+    pos: [-1.8, 2.8, 4.2],
+    mass: 1.2,
+    restitution: 0.9,
+    material: { color: '#22d3ee', emissive: '#06b6d4', emissiveIntensity: 0.4, roughness: 0.18, clearcoat: 0.9 }
+  }, false);
+
+  addObject('bouncyBall', {
+    name: 'BouncyOrb_2',
+    pos: [2.0, 3.4, 4.5],
+    mass: 1.2,
+    restitution: 0.9,
+    material: { color: '#f472b6', emissive: '#ec4899', emissiveIntensity: 0.4, roughness: 0.18, clearcoat: 0.9 }
+  }, false);
+
+  // Interactive Zero-Gravity Switch Pillar
+  addObject('capsule', {
+    name: 'ZeroG_Switch',
+    pos: [4.6, 1.25, 4.2],
+    role: 'trigger',
+    material: { color: '#a855f7', emissive: '#9333ea', emissiveIntensity: 1.3, roughness: 0.25 },
+    scriptLang: 'lfs',
+    script: `# Toggles Zero Gravity on touch!
+on start
+    zero_g = false
+end
+
+on update
+    spin 1.4
+    float 0.25, 2.2
+end
+
+on touch
+    zero_g = not zero_g
+    if zero_g
+        set_gravity 0
+        explode 20, 6
+        play_sound "chime"
+        say "ZERO GRAVITY ON!"
+    else
+        set_gravity -12.5
+        play_sound "click"
+        say "NORMAL GRAVITY RESTORED!"
+    end
+end`
+  }, false);
+
+  camera.position.set(10.5, 7.6, 13.5);
+  orbit.target.set(0, 1.4, -0.5);
+  orbit.update();
+
+  renderOptimizer.markShadowsDirty();
+  pushUndoState();
+  selectNode(null);
+  showToast('Loaded Physics Playground — tap ▶ Play to test!');
+  logOutput('Loaded Physics Playground (stackable crates, domino chain, ramp, bouncy balls, ExplosionBarrel & Zero-G switch).');
+}
+
 function buildModernFoyerShowcase() {
   clearScene();
   applyWorldPreset('warmInterior');
@@ -1267,6 +1488,7 @@ function buildModernFoyerShowcase() {
 function buildBackyardShowcase() {
   clearScene();
   applyWorldPreset('studioDaylight');
+  worldGravity = -12.5;
   renderer.toneMappingExposure = 1.05;
   volumetricEnabled = true;
   syncPostProcessFlags();
@@ -1343,7 +1565,7 @@ end`
   renderOptimizer.markShadowsDirty();
   pushUndoState();
   selectNode(null);
-  logOutput('Loaded Backyard Deck studio scene with quarter-res Volumetric Fog & Sunrays.');
+  logOutput('Loaded Backyard Deck studio scene with Rigid-Body Physics, Volumetric Fog & Sunrays.');
 }
 
 function buildEmptyFloor() {
@@ -1481,6 +1703,12 @@ function serializeObject(obj) {
     pos: obj.position.toArray(),
     rot: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
     scale: obj.scale.toArray(),
+    mass: obj.userData.mass,
+    restitution: obj.userData.restitution,
+    friction: obj.userData.friction,
+    damping: obj.userData.damping,
+    lockRotation: obj.userData.lockRotation,
+    colliderShape: obj.userData.colliderShape,
     jumpForce: obj.userData.jumpForce,
     moveAxis: obj.userData.moveAxis,
     moveDistance: obj.userData.moveDistance,
@@ -1532,8 +1760,9 @@ function serializeObject(obj) {
 
 function serializeScene() {
   return {
-    version: 7,
+    version: 8,
     worldPreset: worldPresetKey,
+    worldGravity,
     volumetric: {
       enabled: volumetricEnabled,
       qualityKey: volumetricPass.qualityKey,
@@ -1558,6 +1787,7 @@ function clearScene() {
 function loadSceneData(data, recordUndo = true) {
   clearScene();
   if (data.worldPreset) applyWorldPreset(data.worldPreset);
+  if (data.worldGravity !== undefined) worldGravity = Number(data.worldGravity);
   if (data.volumetric) {
     volumetricEnabled = data.volumetric.enabled !== false;
     if (data.volumetric.qualityKey) volumetricPass.setQuality(data.volumetric.qualityKey);
@@ -1722,7 +1952,11 @@ function refreshExplorer() {
           ? SVG_MODEL
           : SVG_CUBE;
     const hasScript = obj.userData.script && obj.userData.script.trim();
-    const langBadge = hasScript ? `<span class="lfs-mini-badge">${(obj.userData.scriptLang || 'lfs').toUpperCase()}</span>` : '';
+    const isDyn = obj.userData.role === 'dynamic';
+    const badges = [
+      isDyn ? `<span class="lfs-mini-badge" style="background:rgba(34,197,94,0.16);color:#86efac">PHY</span>` : '',
+      hasScript ? `<span class="lfs-mini-badge">${(obj.userData.scriptLang || 'lfs').toUpperCase()}</span>` : ''
+    ].join('');
     row.className = `tree-row child${isSel ? ' selected' : ''}`;
     row.innerHTML = `
       <div class="tree-left">
@@ -1730,7 +1964,7 @@ function refreshExplorer() {
         <span class="tree-name">${obj.name}</span>
       </div>
       <div class="tree-right">
-        ${langBadge}
+        ${badges}
         <button class="tree-vis" title="Toggle Visibility">${obj.visible ? '●' : '○'}</button>
       </div>
     `;
@@ -1970,7 +2204,7 @@ function renderUIProperties(body, filter) {
         </div>
       ` : ''}
       ${el.action === 'lfs' ? `
-        <textarea id="ubt-lfs" class="script-ta" spellcheck="false" placeholder="# Runs when button is tapped\nplay_sound &quot;laser&quot;\nadd_score 50">${el.lfsCode || ''}</textarea>
+        <textarea id="ubt-lfs" class="script-ta" spellcheck="false" placeholder="# Runs when button is tapped\nexplode 14, 18\nplay_sound &quot;explosion&quot;">${el.lfsCode || ''}</textarea>
       ` : ''}
       <div class="prop-col">
         <label><span>Font Size</span><span>${el.fontSize || 13}px</span></label>
@@ -2083,6 +2317,9 @@ function renderProperties() {
     const vqOpts = Object.entries(VOLUMETRIC_QUALITY)
       .map(([k, v]) => `<option value="${k}" ${k === volumetricPass.qualityKey ? 'selected' : ''}>${v.label}</option>`)
       .join('');
+    const gravBtns = GRAVITY_PRESETS
+      .map((g) => `<button class="chip-btn${Math.abs(worldGravity - g.value) < 0.2 ? ' accent-chip' : ''}" data-grav="${g.value}">${g.label}</button>`)
+      .join('');
     const vs = volumetricPass.settings;
 
     body.innerHTML = `
@@ -2116,6 +2353,16 @@ function renderProperties() {
           <label><span>Bloom Strength</span><span>${bloomPass.strength.toFixed(2)}</span></label>
           <input id="p-env-bstr" type="range" min="0" max="1.2" step="0.05" value="${bloomPass.strength}" />
         </div>
+      </div>
+
+      <div class="prop-section">
+        <div class="prop-section-title">Physics World (3D Rigid Bodies)</div>
+        <div class="preset-chips">${gravBtns}</div>
+        <div class="prop-col">
+          <label><span>World Gravity Y</span><span>${worldGravity.toFixed(2)} m/s²</span></label>
+          <input id="p-phy-grav" type="range" min="-28" max="6" step="0.2" value="${worldGravity}" />
+        </div>
+        <div class="token-hint">Uses SAPBroadphase + body sleeping for locked 60 FPS mobile physics.</div>
       </div>
 
       <div class="prop-section">
@@ -2161,7 +2408,6 @@ function renderProperties() {
           <label><span>Mist Drift Texture</span><span>${Math.round(vs.mistDrift * 100)}%</span></label>
           <input id="p-vol-drift" type="range" min="0" max="1" step="0.05" value="${vs.mistDrift}" />
         </div>
-        <div class="token-hint">Quarter-res IGN raymarch reuses cached shadows for 60 FPS mobile rays.</div>
       </div>
 
       <div class="prop-section">
@@ -2209,6 +2455,19 @@ function renderProperties() {
     body.querySelector('#p-env-bstr').addEventListener('input', (e) => {
       bloomPass.strength = Number(e.target.value);
       e.target.previousElementSibling.lastElementChild.textContent = bloomPass.strength.toFixed(2);
+    });
+
+    // Physics world gravity listeners
+    body.querySelectorAll('[data-grav]').forEach((b) => {
+      b.addEventListener('click', () => {
+        worldGravity = Number(b.dataset.grav);
+        renderProperties();
+        showToast(`Gravity set to ${worldGravity} m/s²`);
+      });
+    });
+    body.querySelector('#p-phy-grav').addEventListener('input', (e) => {
+      worldGravity = Number(e.target.value);
+      e.target.previousElementSibling.lastElementChild.textContent = `${worldGravity.toFixed(2)} m/s²`;
     });
 
     // Volumetric Fog & Light Rays listeners
@@ -2399,7 +2658,7 @@ function renderProperties() {
     bindN('#sz', (v) => { obj.scale.z = Math.max(0.05, v); });
   }
 
-  // POINT LIGHT & SPOT LIGHT INSPECTOR (with Per-Light Volumetric Rays control!)
+  // POINT LIGHT & SPOT LIGHT INSPECTOR
   if ((obj.isPointLight || obj.isSpotLight) && showSection('light color intensity distance decay shadow spot cone angle penumbra volumetric rays')) {
     const isSpot = !!obj.isSpotLight;
     const volMul = obj.userData.volumetricIntensity ?? (isSpot ? 1.25 : 1.0);
@@ -2614,35 +2873,102 @@ function renderProperties() {
     }
   }
 
-  if (!obj.userData.isEmitter && !obj.isLight && showSection('physics game role behavior collision spin jump')) {
+  // FULL 3D RIGID-BODY PHYSICS & GAME PROPERTIES
+  if (!obj.userData.isEmitter && !obj.isLight && showSection('physics rigid body mass bounce restitution friction damping collider shape game role behavior spin jump')) {
     const role = obj.userData.role || 'static';
+    const isDyn = role === 'dynamic';
+    const mass = obj.userData.mass ?? 2.5;
+    const rest = obj.userData.restitution ?? 0.22;
+    const fric = obj.userData.friction ?? 0.48;
+    const damp = obj.userData.damping ?? 0.06;
+    const shape = obj.userData.colliderShape || 'auto';
+
     const sec = document.createElement('div');
     sec.className = 'prop-section';
     sec.innerHTML = `
-      <div class="prop-section-title">Physics &amp; Game</div>
+      <div class="prop-section-title">Physics &amp; Rigid Body</div>
       <div class="prop-col">
-        <label>Collider Role</label>
+        <label>Body Type / Role</label>
         <select id="g-role">
           <option value="static" ${role === 'static' ? 'selected' : ''}>Static Solid</option>
-          <option value="dynamic" ${role === 'dynamic' ? 'selected' : ''}>Dynamic Pushable</option>
+          <option value="dynamic" ${role === 'dynamic' ? 'selected' : ''}>Dynamic RigidBody (Gravity)</option>
           <option value="jumppad" ${role === 'jumppad' ? 'selected' : ''}>Jump Pad</option>
           <option value="coin" ${role === 'coin' ? 'selected' : ''}>Collectible Coin</option>
-          <option value="moving" ${role === 'moving' ? 'selected' : ''}>Moving Platform</option>
+          <option value="moving" ${role === 'moving' ? 'selected' : ''}>Moving Platform (Kinematic)</option>
           <option value="hazard" ${role === 'hazard' ? 'selected' : ''}>Hazard</option>
-          <option value="trigger" ${role === 'trigger' ? 'selected' : ''}>Non-Solid</option>
+          <option value="trigger" ${role === 'trigger' ? 'selected' : ''}>Non-Solid Trigger</option>
         </select>
       </div>
       <div class="prop-col">
-        <label><span>Spin Speed</span><span>${(obj.userData.spinSpeed || 0).toFixed(1)}</span></label>
-        <input id="g-spin" type="range" min="-4" max="4" step="0.1" value="${obj.userData.spinSpeed || 0}" />
+        <label>Collider Shape</label>
+        <select id="g-shape">
+          <option value="auto" ${shape === 'auto' ? 'selected' : ''}>Auto Fit</option>
+          <option value="box" ${shape === 'box' ? 'selected' : ''}>Box</option>
+          <option value="sphere" ${shape === 'sphere' ? 'selected' : ''}>Sphere (Rolling)</option>
+          <option value="cylinder" ${shape === 'cylinder' ? 'selected' : ''}>Cylinder</option>
+        </select>
       </div>
+      ${isDyn ? `
+        <div class="prop-col">
+          <label><span>Mass</span><span>${Number(mass).toFixed(1)} kg</span></label>
+          <input id="g-mass" type="range" min="0.2" max="30" step="0.2" value="${mass}" />
+        </div>
+        <div class="prop-col">
+          <label><span>Air Damping</span><span>${Number(damp).toFixed(2)}</span></label>
+          <input id="g-damp" type="range" min="0" max="0.85" step="0.02" value="${damp}" />
+        </div>
+        <div class="prop-row">
+          <label>Lock Rotation (Stay Upright)</label>
+          <input id="g-lockrot" type="checkbox" ${obj.userData.lockRotation ? 'checked' : ''} />
+        </div>
+      ` : ''}
+      <div class="prop-col">
+        <label><span>Bounciness</span><span>${Number(rest).toFixed(2)}</span></label>
+        <input id="g-rest" type="range" min="0" max="1" step="0.05" value="${rest}" />
+      </div>
+      <div class="prop-col">
+        <label><span>Friction</span><span>${Number(fric).toFixed(2)}</span></label>
+        <input id="g-fric" type="range" min="0" max="1" step="0.05" value="${fric}" />
+      </div>
+      ${!isDyn ? `
+        <div class="prop-col">
+          <label><span>Spin Speed</span><span>${(obj.userData.spinSpeed || 0).toFixed(1)}</span></label>
+          <input id="g-spin" type="range" min="-4" max="4" step="0.1" value="${obj.userData.spinSpeed || 0}" />
+        </div>
+      ` : ''}
     `;
     body.appendChild(sec);
-    sec.querySelector('#g-role').addEventListener('change', (e) => { obj.userData.role = e.target.value; });
-    sec.querySelector('#g-spin').addEventListener('input', (e) => {
-      obj.userData.spinSpeed = Number(e.target.value);
-      e.target.previousElementSibling.lastElementChild.textContent = obj.userData.spinSpeed.toFixed(1);
+
+    sec.querySelector('#g-role').addEventListener('change', (e) => {
+      obj.userData.role = e.target.value;
+      refreshExplorer();
+      renderProperties();
+      pushUndoState();
     });
+    sec.querySelector('#g-shape').addEventListener('change', (e) => {
+      obj.userData.colliderShape = e.target.value;
+      pushUndoState();
+    });
+    const bindP = (sel, key, fmt) => {
+      const el = sec.querySelector(sel);
+      if (!el) return;
+      el.addEventListener('input', (e) => {
+        obj.userData[key] = Number(e.target.value);
+        e.target.previousElementSibling.lastElementChild.textContent = fmt(obj.userData[key]);
+      });
+    };
+    bindP('#g-mass', 'mass', (v) => `${v.toFixed(1)} kg`);
+    bindP('#g-damp', 'damping', (v) => v.toFixed(2));
+    bindP('#g-rest', 'restitution', (v) => v.toFixed(2));
+    bindP('#g-fric', 'friction', (v) => v.toFixed(2));
+    bindP('#g-spin', 'spinSpeed', (v) => v.toFixed(1));
+    const lockRot = sec.querySelector('#g-lockrot');
+    if (lockRot) {
+      lockRot.addEventListener('change', (e) => {
+        obj.userData.lockRotation = e.target.checked;
+        pushUndoState();
+      });
+    }
   }
 
   if (showSection('script lfs code javascript behavior programming sound fx')) {
@@ -2751,6 +3077,11 @@ function populateAssetsShelf() {
   }
 
   const prefabs = [
+    ['bouncyBall', '⚽ Bouncy Ball'],
+    ['crate', '📦 Physics Crate'],
+    ['barrel', '🛢 Physics Barrel'],
+    ['domino', '🧱 Domino Slab'],
+    ['ramp', '📐 Tilted Ramp'],
     ['foyer', '🏠 Modern House Foyer'],
     ['spotLight', '🔦 Spot Light'],
     ['pointLight', '💡 Point Light'],
@@ -2771,8 +3102,7 @@ function populateAssetsShelf() {
     ['capsule', 'Capsule'],
     ['jumppad', 'Jump Pad'],
     ['coin', 'Coin'],
-    ['movingPlatform', 'Moving Platform'],
-    ['crate', 'Wood Crate']
+    ['movingPlatform', 'Moving Platform']
   ];
   for (const [kind, label] of prefabs) {
     const btn = document.createElement('button');
@@ -3157,6 +3487,7 @@ document.querySelectorAll('#workspace-modes button').forEach((b) => {
 });
 
 // Main menu items
+document.getElementById('menu-physics-playground').addEventListener('click', buildPhysicsPlayground);
 document.getElementById('menu-interior-foyer').addEventListener('click', buildModernFoyerShowcase);
 document.getElementById('menu-showcase').addEventListener('click', buildBackyardShowcase);
 document.getElementById('menu-empty').addEventListener('click', buildEmptyFloor);
